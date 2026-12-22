@@ -14,7 +14,7 @@ struct Frame {
   sun_up: vec4f,          // w : secondes depuis le début de l'intro
   key: vec4f,             // couleur × puissance du soleil ; w : décalage de profondeur des ombres
   rim_dir: vec4f,         // w : décalage des ombres le long de la normale
-  rim: vec4f,
+  rim: vec4f,             // w : largeur de la carte d'ombre dans le monde
   fill_dir: vec4f,
   fill: vec4f,
   sky: vec4f,

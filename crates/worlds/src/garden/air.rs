@@ -58,7 +58,7 @@ fn smoke(scene: &mut Scene, air: NodeId) {
             index: vec![],
             instances: Some(Stream { layout: vec![4], data }),
             cast_shadow: false,
-            order: 0,
+            order: 0, bounds: None,
         },
     );
 }

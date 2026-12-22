@@ -69,7 +69,8 @@ fn build() -> World {
         &mut leaves,
         &mut sprites,
         Block {
-            ground: ground.clone(),
+            half: S,
+            ground: Some(ground.clone()),
             side: &textures::side_texture,
             height: &height,
             caves: &CAVES,
@@ -109,7 +110,7 @@ fn build() -> World {
     // ce qui bouge : à remplir, puis à animer dans `update`
     let folk = s.group(root, "habitants");
 
-    grass(m, s, root, Grass { ground, height: &height, bare: &|x, z| hero_d(x, z) < 0.3, tone: GRASS_TONE, size: 1.0 });
+    grass(m, s, root, Grass { ground, height: &height, bare: &|x, z| hero_d(x, z) < 0.3, tone: GRASS_TONE, size: 1.0, half: S, tile: None });
     leaves.build(m, s, root);
     sprites.build(s, root);
     let air = s.group(root, "air");

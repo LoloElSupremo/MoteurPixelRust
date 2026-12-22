@@ -177,11 +177,13 @@ fn source(name: &str, built_in: &str) -> String {
 }
 
 /// Début commun à tous les shaders d'un rendu.
-fn prelude(look: Option<&Look>) -> String {
-    let studio = STUDIO.prelude();
-    match look {
+fn prelude(stage: Option<&Stage>) -> String {
+    let zone = stage.and_then(|s| s.zone);
+    let half = zone.unwrap_or(S);
+    let studio = STUDIO.prelude(half);
+    match stage.map(|s| &s.look) {
         Some(Look::Drawn(st)) => format!("{studio}{}{}", st.prelude(), source("cel/common", cel::shaders::COMMON)),
-        _ => format!("{studio}{}{}", source("pixel/common", pixel::shaders::COMMON), pixel::shaders::PARTICLES),
+        _ => format!("{studio}const S = {half:?};\nconst ZONE = {};\n{}{}", zone.is_some(), source("pixel/common", pixel::shaders::COMMON), pixel::shaders::PARTICLES),
     }
 }
 
@@ -220,11 +222,10 @@ impl Renderer {
     pub fn draw(&mut self, stage: Option<&Stage>, shot: &Shot, w: u32, h: u32) -> wgpu::Texture {
         let style = stage.and_then(Stage::drawn);
         let drawn = style.is_some();
-        let look = stage.map(|s| &s.look);
-        let start = prelude(look);
+        let start = prelude(stage);
         let world = hash(&start);
 
-        let sun = Sun::new(stage);
+        let sun = Sun::new(stage, &shot.camera);
         let (frame, light) = light::frame(stage, shot, &sun, w, h);
         let q = &self.gpu.queue;
         q.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
@@ -235,6 +236,8 @@ impl Renderer {
         // --- ce qu'il y a à dessiner
         let mut objects: Vec<u8> = vec![];
         let (mut solid, mut clear, mut casting) = (vec![], vec![], vec![]);
+        let (eye, light_eye) = (shot.camera.view, sun.eye());
+        let light_half = [sun.half; 2];
         if let Some(stage) = stage {
             let matrices = stage.scene.world();
             for (i, m) in matrices.iter().enumerate() {
@@ -250,8 +253,19 @@ impl Renderer {
                 let z = (shot.camera.view * m.w_axis).z as f32;
                 for mesh in &node.meshes {
                     let item = || Item { mesh, node: NodeId(i), object, z };
-                    if mesh.cast_shadow {
+                    // ce qui a une étendue connue n'est dessiné que s'il se voit, lui ou son ombre
+                    let seen = |view: &glam::DMat4, half: [f64; 2]| {
+                        drawn || mesh.bounds.is_none_or(|(c, r)| {
+                            let p = view.transform_point3(m.transform_point3(c));
+                            let r = r * m.x_axis.length().max(m.y_axis.length()).max(m.z_axis.length());
+                            p.x.abs() < half[0] + r && p.y.abs() < half[1] + r
+                        })
+                    };
+                    if mesh.cast_shadow && seen(&light_eye, light_half) {
                         casting.push(item());
+                    }
+                    if !seen(&eye, shot.camera.half) {
+                        continue;
                     }
                     if mesh.material.blend == Blend::Opaque { solid.push(item()) } else { clear.push(item()) }
                 }
@@ -269,6 +283,7 @@ impl Renderer {
                 self.pipeline(i.mesh, world, &start, drawn, false);
             }
             for i in &casting {
+                self.upload(i, stage);
                 self.pipeline(i.mesh, world, &start, drawn, true);
             }
         }

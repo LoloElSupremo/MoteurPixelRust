@@ -3,11 +3,12 @@
 use super::shaders;
 use crate::color::Color;
 use crate::geometry::Geo;
-use crate::math::S;
 use crate::scene::{Material, Mesh, NodeId, Scene, Stream};
 use std::sync::Arc;
 
 pub struct Fall<'a> {
+    /// Abscisse du bord.
+    pub x: f64,
     pub z: f64,
     pub width: f64,
     pub top: f64,
@@ -23,7 +24,7 @@ pub fn fall(scene: &mut Scene, parent: NodeId, f: Fall) -> NodeId {
         let (s, v) = (p[0] as f64, 0.5 - p[1] as f64);
         let y = f.top + (f.bottom - f.top) * v;
         let out = 0.035 + 0.3 * v.powf(0.45);
-        *p = [(S + if v == 0.0 { 0.0 } else { out }) as f32, y as f32, (f.z - s * (1.0 + v * 0.25)) as f32];
+        *p = [(f.x + if v == 0.0 { 0.0 } else { out }) as f32, y as f32, (f.z - s * (1.0 + v * 0.25)) as f32];
     }
     g.compute_normals();
     let mut m = Material::new("pixel/fall", shaders::FALL).double_sided();
@@ -44,6 +45,6 @@ pub fn surface(g: &Geo, m: Material, cast_shadow: bool) -> Mesh {
         index: g.index.clone(),
         instances: None,
         cast_shadow,
-        order: 0,
+        order: 0, bounds: None,
     }
 }

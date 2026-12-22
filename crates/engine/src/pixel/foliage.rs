@@ -2,11 +2,24 @@
 
 use super::{shaders, Look};
 use crate::geometry::Geo;
-use crate::math::{noise, round, Rng, S};
-use crate::scene::{Material, Mesh, NodeId, Scene, Stream};
+use crate::math::{noise, round, Rng};
+use crate::scene::{bounds, tiles, Material, Mesh, NodeId, Scene, Stream};
 use crate::texture::{ramp_texture, TextureRef};
 use glam::DVec3;
 use std::sync::Arc;
+
+/// Un maillage par carreau, tous de la même matière.
+fn sow(scene: &mut Scene, node: NodeId, m: Material, layout: &[u32], data: Vec<f32>, shadow: bool, tile: Option<f64>) {
+    let stride = layout.iter().sum::<u32>();
+    let m = Arc::new(m);
+    for part in tiles(data, stride as usize, tile) {
+        let mut mesh = cards(Material::new("", ""), &[(stride, &part)], shadow);
+        mesh.material = m.clone();
+        mesh.bounds = tile.and_then(|_| bounds(&part, stride as usize, 1.6));
+        mesh.instances.as_mut().unwrap().layout = layout.to_vec();
+        scene.mesh(node, mesh);
+    }
+}
 
 /// Maillage de cartes carrées. `instances` : `(composantes, valeurs)` par carte.
 pub fn cards(material: Material, instances: &[(u32, &[f32])], cast_shadow: bool) -> Mesh {
@@ -17,7 +30,7 @@ pub fn cards(material: Material, instances: &[(u32, &[f32])], cast_shadow: bool)
         index: q.index,
         instances: Some(Stream::zip(instances)),
         cast_shadow,
-        order: 0,
+        order: 0, bounds: None,
     }
 }
 
@@ -41,13 +54,15 @@ impl Default for Leaf {
 }
 
 pub struct Leaves {
+    /// Côté des carreaux qui partagent une grande zone, pour ne dessiner que ce qui se voit.
+    pub tile: Option<f64>,
     ramps: Vec<[&'static str; 5]>,
     data: Vec<f32>,
     r: Rng,
 }
 impl Leaves {
     pub fn new(ramps: &[[&'static str; 5]]) -> Self {
-        Self { ramps: ramps.to_vec(), data: vec![], r: Rng::new(77) }
+        Self { tile: None, ramps: ramps.to_vec(), data: vec![], r: Rng::new(77) }
     }
     pub fn add(&mut self, p: DVec3, n: DVec3, o: Leaf) {
         let r = &mut self.r;
@@ -81,9 +96,7 @@ impl Leaves {
                 .texture(&look.leaf_texture())
                 .texture(&ramp_texture(&self.ramps))
                 .param(0, [self.ramps.len() as f32, 0.0, 0.0, 0.0]);
-            let mut mesh = cards(m, &[(14, &self.data)], true);
-            mesh.instances.as_mut().unwrap().layout = vec![3, 3, 4, 4];
-            scene.mesh(node, mesh);
+            sow(scene, node, m, &[3, 3, 4, 4], self.data, true, self.tile);
         }
         node
     }
@@ -103,6 +116,9 @@ pub struct Grass<'a> {
     /// Teinte de base, teinte claire, lumière ajoutée au clair.
     pub tone: [[f32; 3]; 3],
     pub size: f64,
+    /// Demi-largeur à couvrir, et côté des carreaux dans une grande zone.
+    pub half: f64,
+    pub tile: Option<f64>,
 }
 pub const GRASS_TONE: [[f32; 3]; 3] = [[0.86, 0.93, 0.98], [1.7, 1.45, 1.05], [0.02, 0.035, 0.0]];
 
@@ -110,14 +126,15 @@ pub fn grass(look: &mut Look, scene: &mut Scene, parent: NodeId, g: Grass) -> No
     let mut r = Rng::new(5);
     let mut data: Vec<f32> = vec![];
     const STEP: f64 = 0.118;
-    let mut z = -S + 0.05;
-    while z < S {
-        let mut x = -S + 0.05;
-        while x < S {
+    let half = g.half;
+    let mut z = -half + 0.05;
+    while z < half {
+        let mut x = -half + 0.05;
+        while x < half {
             let px = x + (r.next() - 0.5) * STEP * 1.3;
             let pz = z + (r.next() - 0.5) * STEP * 1.3;
             x += STEP;
-            if px.abs() > S - 0.03 || pz.abs() > S - 0.03 || (g.bare)(px, pz) {
+            if px.abs() > half - 0.03 || pz.abs() > half - 0.03 || (g.bare)(px, pz) {
                 continue;
             }
             let tall = noise(px * 0.9 + 31.0, pz * 0.9 + 8.0);
@@ -125,7 +142,7 @@ pub fn grass(look: &mut Look, scene: &mut Scene, parent: NodeId, g: Grass) -> No
                 continue;
             }
             let at = [px, (g.height)(px, pz) - 0.02, pz];
-            let d = [(0.2 + tall * 0.2 + r.next() * 0.1) * g.size, (r.next() * 4.0).floor(), r.next(), px.hypot(pz) * 0.12 + 0.7];
+            let d = [(0.2 + tall * 0.2 + r.next() * 0.1) * g.size, (r.next() * 4.0).floor(), r.next(), (px.hypot(pz) * 0.12).min(2.5) + 0.7];
             data.extend(at.iter().chain(&d).map(|v| *v as f32));
         }
         z += STEP;
@@ -134,10 +151,8 @@ pub fn grass(look: &mut Look, scene: &mut Scene, parent: NodeId, g: Grass) -> No
     for (i, [r, gr, b]) in g.tone.into_iter().enumerate() {
         m = m.param(i, [r, gr, b, 0.0]);
     }
-    let mut mesh = cards(m, &[(7, &data)], false);
-    mesh.instances.as_mut().unwrap().layout = vec![3, 4];
     let node = scene.group(parent, "herbe");
-    scene.mesh(node, mesh);
+    sow(scene, node, m, &[3, 4], data, false, g.tile);
     node
 }
 
@@ -159,6 +174,8 @@ impl Default for Sprite {
     }
 }
 pub struct Sprites {
+    /// Comme pour [`Leaves`].
+    pub tile: Option<f64>,
     sheet: TextureRef,
     glow: f32,
     data: Vec<f32>,
@@ -167,12 +184,12 @@ pub struct Sprites {
 impl Sprites {
     /// `glow` (0..1) fait briller les texels les plus clairs.
     pub fn new(sheet: TextureRef, glow: f32) -> Self {
-        Self { sheet, glow, data: vec![], r: Rng::new(9) }
+        Self { tile: None, sheet, glow, data: vec![], r: Rng::new(9) }
     }
     pub fn add(&mut self, [x, y, z]: [f64; 3], id: usize, size: f64, o: Sprite) {
         let delay = match o.delay {
             Some(d) => d,
-            None => 1.1 + x.hypot(z) * 0.12 + self.r.next() * 0.3,
+            None => 1.1 + (x.hypot(z) * 0.12).min(2.5) + self.r.next() * 0.3,
         };
         let flip = if self.r.next() > 0.5 { 1.0 } else { 0.0 };
         self.data.extend([x, y, z, id as f64, size, o.sway, o.hang, delay, flip, o.along[0], o.along[1]].map(|v| v as f32));
@@ -181,9 +198,7 @@ impl Sprites {
         let node = scene.group(parent, "sprites");
         if !self.data.is_empty() {
             let m = Material::new("pixel/sprites", shaders::SPRITES).double_sided().texture(&self.sheet).param(0, [self.glow, 0.0, 0.0, 0.0]);
-            let mut mesh = cards(m, &[(11, &self.data)], true);
-            mesh.instances.as_mut().unwrap().layout = vec![3, 4, 4];
-            scene.mesh(node, mesh);
+            sow(scene, node, m, &[3, 4, 4], self.data, true, self.tile);
         }
         node
     }

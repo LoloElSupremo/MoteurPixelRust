@@ -273,12 +273,12 @@ impl Builder {
         for (list, material, cast_shadow) in [(&self.body, &look.body, shadow), (&self.flame, &look.flame, false)] {
             if !list.is_empty() {
                 let (vertices, index) = join(list.iter());
-                scene.mesh(node, Mesh { material: material.clone(), vertices, index, instances: None, cast_shadow, order: 0 });
+                scene.mesh(node, Mesh { material: material.clone(), vertices, index, instances: None, cast_shadow, order: 0, bounds: None });
             }
         }
         if self.body.iter().any(|p| p.ink) {
             let (vertices, index) = join(self.body.iter().filter(|p| p.ink));
-            scene.mesh(node, Mesh { material: look.outline.clone(), vertices, index, instances: None, cast_shadow: false, order: 0 });
+            scene.mesh(node, Mesh { material: look.outline.clone(), vertices, index, instances: None, cast_shadow: false, order: 0, bounds: None });
         }
         if !self.halos.is_empty() {
             let data = self.halos.iter().flat_map(|(a, c)| a.map(|v| v as f32).into_iter().chain(c.f32())).collect();
@@ -312,7 +312,7 @@ pub fn quads(material: std::sync::Arc<crate::scene::Material>, instances: Stream
         index: vec![0, 1, 2, 1, 3, 2],
         instances: Some(instances),
         cast_shadow: false,
-        order: 8,
+        order: 8, bounds: None,
     }
 }
 

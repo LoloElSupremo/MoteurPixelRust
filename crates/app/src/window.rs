@@ -12,7 +12,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{CursorIcon, Fullscreen, Theme, Window, WindowId};
 
 const TITLE: &str = "Moteur Pixel";
@@ -48,6 +48,8 @@ struct Open {
     pointer: [f64; 2],
     /// Doigt posé sur le menu : départ et dernière position.
     swipe: Option<(u64, [f64; 2], [f64; 2])>,
+    /// Touches de marche enfoncées : avant, gauche, arrière, droite.
+    steps: [bool; 4],
 }
 
 impl App {
@@ -72,7 +74,7 @@ impl App {
         let blit = Blit::new(&gpu, config.format);
         let now = Instant::now();
         let visit = Visit::new(Renderer::new(Arc::new(gpu)), self.still);
-        let mut open = Open { window, surface, config, blit, visit, menu: Menu::new(), sheet: None, born: now, last: now, pointer: [0.0; 2], swipe: None };
+        let mut open = Open { window, surface, config, blit, visit, menu: Menu::new(), sheet: None, born: now, last: now, pointer: [0.0; 2], swipe: None, steps: [false; 4] };
         open.resize(size);
         if let Some(i) = self.start {
             open.menu.alpha = 0.0;
@@ -150,6 +152,7 @@ impl Open {
         self.window.set_cursor(CursorIcon::Grab);
         self.menu.focus = None;
         self.swipe = None;
+        self.steps = [false; 4];
     }
     fn leave(&mut self) {
         if !self.menu.open {
@@ -221,8 +224,17 @@ impl Open {
                     }
                 }
             }
-            WindowEvent::KeyboardInput { event: key, .. } if key.state == ElementState::Pressed => self.key(key.logical_key, key.repeat),
-            WindowEvent::Focused(false) => self.visit.release(MOUSE, now),
+            WindowEvent::KeyboardInput { event: key, .. } => {
+                self.step(key.physical_key, key.state == ElementState::Pressed);
+                if key.state == ElementState::Pressed {
+                    self.key(key.logical_key, key.repeat);
+                }
+            }
+            WindowEvent::Focused(false) => {
+                self.visit.release(MOUSE, now);
+                self.steps = [false; 4];
+                self.visit.stride([0.0; 2]);
+            }
             _ => {}
         }
     }
@@ -237,6 +249,13 @@ impl Open {
         if let Some(i) = self.menu.at(at).filter(|i| self.menu.open && near && self.menu.at(from) == Some(*i)) {
             self.enter(i);
         }
+    }
+    /// Marche au clavier. Les touches comptent par leur place : ZQSD ou WASD selon le clavier.
+    fn step(&mut self, key: PhysicalKey, down: bool) {
+        let Some(i) = [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD].iter().position(|k| key == PhysicalKey::Code(*k)) else { return };
+        self.steps[i] = down && !self.menu.open;
+        let on = |i: usize| self.steps[i] as i32 as f64;
+        self.visit.stride([on(3) - on(1), on(0) - on(2)]);
     }
     fn key(&mut self, key: Key, repeat: bool) {
         use NamedKey::*;

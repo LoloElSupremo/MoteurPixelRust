@@ -33,7 +33,8 @@ pub fn build(look: &mut Look, scene: &mut Scene, parent: NodeId, ground: &Textur
         leaves,
         sprites,
         Block {
-            ground: ground.clone(),
+            half: S,
+            ground: Some(ground.clone()),
             side: &side_texture,
             height: &height,
             caves: &CAVES,

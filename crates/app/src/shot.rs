@@ -53,6 +53,7 @@ pub fn world(args: &[String]) -> Result<(), String> {
     world.grow(20.0);
     let mut view = View::new();
     view.look_at(world.stage.drawn());
+    view.survey(world.stage.zone);
     view.resize(w, h, 1.0);
     // une image pendant l'intro : certaines choses s'arrêtent avec elle
     world.update(Tick { time: 40.2, dt: 0.0, age: 5.9, bob: 0.0, yaw: 0.0, held: true });

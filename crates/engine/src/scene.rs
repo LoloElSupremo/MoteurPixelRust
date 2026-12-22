@@ -125,6 +125,29 @@ pub struct Mesh {
     pub cast_shadow: bool,
     /// Les plus grands passent après les autres.
     pub order: i32,
+    /// Boule qui contient tout, dans le repère du nœud : hors de la vue, rien n'est dessiné.
+    /// `None` : toujours dessiné.
+    pub bounds: Option<(DVec3, f64)>,
+}
+/// Boule autour de points rangés tous les `stride` nombres.
+pub fn bounds(data: &[f32], stride: usize, margin: f64) -> Option<(DVec3, f64)> {
+    let at = |p: &[f32]| DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64);
+    let (mut lo, mut hi) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
+    for p in data.chunks_exact(stride) {
+        lo = lo.min(at(p));
+        hi = hi.max(at(p));
+    }
+    (lo.x <= hi.x).then(|| ((lo + hi) * 0.5, (hi - lo).length() * 0.5 + margin))
+}
+/// Partage des exemplaires en carreaux de `tile` de côté, d'après leur position.
+pub fn tiles(data: Vec<f32>, stride: usize, tile: Option<f64>) -> Vec<Vec<f32>> {
+    let Some(tile) = tile else { return vec![data] };
+    let mut out: std::collections::BTreeMap<(i32, i32), Vec<f32>> = Default::default();
+    for p in data.chunks_exact(stride) {
+        let cell = |v: f32| (v as f64 / tile).floor() as i32;
+        out.entry((cell(p[0]), cell(p[2]))).or_default().extend(p);
+    }
+    out.into_values().collect()
 }
 
 #[derive(Debug)]

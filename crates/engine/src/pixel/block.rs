@@ -6,13 +6,13 @@ use super::builder::{o, seg, Builder, Opts};
 use super::foliage::{Leaf, Leaves, Sprite, Sprites};
 use super::{shaders, Look};
 use crate::geometry::Geo;
-use crate::math::{lerp, Rng, H, PI, S};
+use crate::math::{lerp, Rng, H, PI, S as BLOCK};
 use crate::scene::{Material, Mesh, NodeId, Scene, Stream};
 use crate::texture::{line_texture, TextureRef};
 use glam::{DMat4, DVec3};
 use std::sync::Arc;
 
-/// Une cavité. Il en faut une par face.
+/// Une cavité. Une par face au plus.
 #[derive(Clone)]
 pub struct Cave {
     pub f: usize,
@@ -37,7 +37,10 @@ pub struct Tone<'a> {
 }
 
 pub struct Block<'a> {
-    pub ground: TextureRef,
+    /// Demi-largeur.
+    pub half: f64,
+    /// Dessus du bloc ; `None` quand le monde fabrique son propre sol.
+    pub ground: Option<TextureRef>,
     pub side: &'a dyn Fn(usize) -> TextureRef,
     pub height: &'a dyn Fn(f64, f64) -> f64,
     pub caves: &'a [Cave],
@@ -73,16 +76,16 @@ pub fn face_turn(f: usize) -> DMat4 {
 }
 fn earth(geo: &Geo, material: Material) -> Mesh {
     let v = Stream::zip(&[(3, geo.pos.as_flattened()), (3, geo.nrm.as_flattened()), (2, geo.uv.as_flattened())]);
-    Mesh { material: Arc::new(material), vertices: v, index: geo.index.clone(), instances: None, cast_shadow: true, order: 0 }
+    Mesh { material: Arc::new(material), vertices: v, index: geo.index.clone(), instances: None, cast_shadow: true, order: 0, bounds: None }
 }
 
 /// Position sur la face `f`, à `s` de son centre.
-pub fn on_face(f: usize, s: f64) -> [f64; 2] {
+fn on_face(f: usize, s: f64, half: f64) -> [f64; 2] {
     match f {
-        0 => [s, S],
-        1 => [S, -s],
-        2 => [-s, -S],
-        _ => [-S, s],
+        0 => [s, half],
+        1 => [half, -s],
+        2 => [-s, -half],
+        _ => [-half, s],
     }
 }
 
@@ -90,23 +93,28 @@ pub fn block(scene: &mut Scene, parent: NodeId, leaves: &mut Leaves, sprites: &m
     let node = scene.group(parent, "bloc");
     let mut r = Rng::new(a.seed);
     let height = a.height;
-    const SEG: usize = 120;
+    let half = a.half;
+    // un grand bloc garde la même densité de détails
+    let k = (half / BLOCK).round().max(1.0) as usize;
+    let steps = 120 * if k > 1 { k / 2 + 1 } else { 1 };
 
-    let mut g = Geo::plane(S * 2.0, S * 2.0, SEG, SEG);
-    g.transform(&DMat4::from_rotation_x(-PI / 2.0));
-    for p in &mut g.pos {
-        p[1] = height(p[0] as f64, p[2] as f64) as f32;
-    }
-    g.compute_normals();
     let flat = line_texture(&[0.0]);
-    scene.mesh(node, earth(&g, Material::new("pixel/earth", shaders::EARTH).texture(&a.ground).texture(&flat).param(0, [0.12, 0.0, H as f32, 0.0])));
+    if let Some(ground) = &a.ground {
+        let mut g = Geo::plane(half * 2.0, half * 2.0, steps, steps);
+        g.transform(&DMat4::from_rotation_x(-PI / 2.0));
+        for p in &mut g.pos {
+            p[1] = height(p[0] as f64, p[2] as f64) as f32;
+        }
+        g.compute_normals();
+        scene.mesh(node, earth(&g, Material::new("pixel/earth", shaders::EARTH).texture(ground).texture(&flat).param(0, [0.12, 0.0, H as f32, 0.0])));
+    }
 
     let mut b = Builder::new();
     let in_cave = |f: usize, s: f64, y: f64, m: f64| a.caves.iter().any(|c| c.f == f && (s - c.s).abs() < c.w + m && y > c.y - m && y < c.y + c.h + m);
     let in_gap = |f: usize, s: f64, m: f64| a.gap.is_some_and(|(gf, gs)| f == gf && (s - gs).abs() < m);
 
     for f in 0..4 {
-        let at = |s: f64| on_face(f, s);
+        let at = |s: f64| on_face(f, s, half);
         let rise = |s: f64| {
             let [x, z] = at(s);
             height(x, z)
@@ -117,14 +125,14 @@ pub fn block(scene: &mut Scene, parent: NodeId, leaves: &mut Leaves, sprites: &m
         };
         let out = [[0.0, 1.0], [1.0, 0.0], [0.0, -1.0], [-1.0, 0.0]][f];
         let turned = face_turn(f);
-        let cave = a.caves.iter().find(|c| c.f == f).expect("il faut une cavité par face");
+        let cave = a.caves.iter().find(|c| c.f == f);
 
-        let step = |i: usize| -S + (i as f64 / SEG as f64) * S * 2.0;
-        let mut shape = vec![[-S, -H], [S, -H]];
-        shape.extend((0..=SEG).rev().map(|i| [step(i), rise(step(i))]));
+        let step = |i: usize| -half + (i as f64 / steps as f64) * half * 2.0;
+        let mut shape = vec![[-half, -H], [half, -H]];
+        shape.extend((0..=steps).rev().map(|i| [step(i), rise(step(i))]));
         const N: usize = 26;
         let mut rim = vec![];
-        for i in 0..N {
+        for (cave, i) in cave.iter().flat_map(|c| (0..N).map(move |i| (*c, i))) {
             let j = 1.0 + (r.next() - 0.5) * 0.12;
             rim.push(if cave.round {
                 let t = i as f64 / N as f64 * PI * 2.0;
@@ -136,56 +144,58 @@ pub fn block(scene: &mut Scene, parent: NodeId, leaves: &mut Leaves, sprites: &m
                 [t.cos() * cave.w * j, t.sin().powf(0.75) * cave.h * j]
             });
         }
-        let hole = rim.iter().rev().map(|[x, y]| [x + cave.s, y + cave.y]).collect();
-        let mut g = Geo::shape(&shape, &[hole]);
+        let holes: Vec<Vec<_>> = cave.iter().map(|cave| rim.iter().rev().map(|[x, y]: &[f64; 2]| [x + cave.s, y + cave.y]).collect()).collect();
+        let mut g = Geo::shape(&shape, &holes);
         for (uv, p) in g.uv.iter_mut().zip(&g.pos) {
-            *uv = [((p[0] as f64 + S) / (S * 2.0)) as f32, (1.0 + p[1] as f64 / H) as f32];
+            *uv = [((p[0] as f64 + half) / (half * 2.0)) as f32, (1.0 + p[1] as f64 / H) as f32];
         }
-        g.translate(0.0, 0.0, S);
+        g.translate(0.0, 0.0, half);
         g.transform(&turned);
-        let tops: Vec<f64> = (0..=SEG).map(|i| rise(step(i))).collect();
+        let tops: Vec<f64> = (0..=steps).map(|i| rise(step(i))).collect();
         let hilly = tops.iter().fold(0f64, |m, h| m.max(h.abs())) >= 0.2;
         let line = if hilly { line_texture(&tops) } else { flat.clone() };
         let m = Material::new("pixel/earth", shaders::EARTH).texture(&(a.side)(f)).texture(&line).param(0, [1.0, hilly as u8 as f32, H as f32, 0.0]);
         scene.mesh(node, earth(&g, m.double_sided()));
 
-        // creux derrière l'ouverture
-        let rings = [[0.0, 1.0], [0.12, 1.04], [0.4, 1.02], [0.7, 0.86], [0.92, 0.55], [1.0, 0.0]];
-        let pt = |i: usize, q: usize| {
-            let ([x, y], [dd, k]) = (rim[i % N], rings[q]);
-            let cy = if cave.round { cave.h / 2.0 } else { 0.0 };
-            DVec3::new(cave.s + x * k, cave.y + cy + (y - cy) * if cave.round { k } else { lerp(1.0, k, 0.8) }, S - dd * cave.d)
-        };
-        let mut v = vec![];
-        for q in 0..rings.len() - 1 {
-            for i in 0..N {
-                let (pa, pb, pc, pd) = (pt(i, q), pt(i + 1, q), pt(i + 1, q + 1), pt(i, q + 1));
-                v.extend([pa, pb, pc, pa, pc, pd]);
-            }
-        }
         b.m = turned;
-        b.add(&Geo::triangles(&v), cave.mat, cave.c, o());
+        // creux derrière l'ouverture
+        if let Some(cave) = cave {
+            let rings = [[0.0, 1.0], [0.12, 1.04], [0.4, 1.02], [0.7, 0.86], [0.92, 0.55], [1.0, 0.0]];
+            let pt = |i: usize, q: usize| {
+                let ([x, y], [dd, k]) = (rim[i % N], rings[q]);
+                let cy = if cave.round { cave.h / 2.0 } else { 0.0 };
+                DVec3::new(cave.s + x * k, cave.y + cy + (y - cy) * if cave.round { k } else { lerp(1.0, k, 0.8) }, half - dd * cave.d)
+            };
+            let mut v = vec![];
+            for q in 0..rings.len() - 1 {
+                for i in 0..N {
+                    let (pa, pb, pc, pd) = (pt(i, q), pt(i + 1, q), pt(i + 1, q + 1), pt(i, q + 1));
+                    v.extend([pa, pb, pc, pa, pc, pd]);
+                }
+            }
+            b.add(&Geo::triangles(&v), cave.mat, cave.c, o());
+        }
 
-        for [x, y] in &rim {
+        for (cave, [x, y]) in cave.iter().flat_map(|c| rim.iter().map(move |p| (*c, p))) {
             // pierres posées autour
             if (*y < 0.05 && !cave.round) || cave.frame || r.next() < 0.18 {
                 continue;
             }
             let rr = 0.13 + r.next() * 0.15;
-            b.rock("stone", (a.tone.rim)(f), rr, [cave.s + x * 1.04, cave.y + y + 0.03, S + 0.02], Opts { r: r.turn3(), s: [1.15, 0.9, 0.75], ..o() });
+            b.rock("stone", (a.tone.rim)(f), rr, [cave.s + x * 1.04, cave.y + y + 0.03, half + 0.02], Opts { r: r.turn3(), s: [1.15, 0.9, 0.75], ..o() });
         }
         for _ in 0..a.boulders {
             // à demi enfouies dans la face
-            let s = lerp(-S + 0.3, S - 0.3, r.next());
+            let s = lerp(-half + 0.3, half - 0.3, r.next());
             let y = -0.95 - r.next() * (H - 1.35);
             if in_cave(f, s, y, 0.45) || in_gap(f, s, 1.5) {
                 continue;
             }
             let rr = 0.09 + r.next() * r.next() * 0.28;
-            b.rock("stone", (a.tone.boulder)(y), rr, [s, y, S - rr * 0.25], Opts { r: r.turn3(), s: [1.2, 0.85, 0.7], ..o() });
+            b.rock("stone", (a.tone.boulder)(y), rr, [s, y, half - rr * 0.25], Opts { r: r.turn3(), s: [1.2, 0.85, 0.7], ..o() });
         }
         for _ in 0..a.roots {
-            let mut s = lerp(-S + 0.4, S - 0.4, r.next());
+            let mut s = lerp(-half + 0.4, half - 0.4, r.next());
             let mut y = lift(s) - 0.25;
             if in_gap(f, s, 0.9) {
                 continue;
@@ -198,7 +208,7 @@ pub fn block(scene: &mut Scene, parent: NodeId, leaves: &mut Leaves, sprites: &m
                 if in_cave(f, s2, y2, 0.0) {
                     break;
                 }
-                b.limb("bark", a.tone.root, [s, y, S + 0.03], [s2, y2, S + if k % 2 == 1 { 0.05 } else { 0.01 }], [rad, rad * 0.68], seg(5));
+                b.limb("bark", a.tone.root, [s, y, half + 0.03], [s2, y2, half + if k % 2 == 1 { 0.05 } else { 0.01 }], [rad, rad * 0.68], seg(5));
                 s = s2;
                 y = y2;
                 rad *= 0.68;
@@ -206,11 +216,11 @@ pub fn block(scene: &mut Scene, parent: NodeId, leaves: &mut Leaves, sprites: &m
         }
         b.m = DMat4::IDENTITY;
 
-        let mut s = -S + 0.1;
-        while s < S {
+        let mut s = -half + 0.1;
+        while s < half {
             // gazon qui pend sur le bord ; aucune carte ne dépasse un coin
             let size = 0.5 + r.next() * 0.38;
-            let lim = S - size / 2.0 - 0.02;
+            let lim = half - size / 2.0 - 0.02;
             let [x, z] = at(s.min(lim).max(-lim));
             s += 0.17;
             if (a.wet)(x, z) {
@@ -222,7 +232,7 @@ pub fn block(scene: &mut Scene, parent: NodeId, leaves: &mut Leaves, sprites: &m
             sprites.add([x + out[0] * 0.05, height(x, z) + 0.03, z + out[1] * 0.05], id, size, Sprite { hang: 1.0, sway: 0.5, delay: Some(delay), along });
         }
         for i in 0..a.vines {
-            let s = lerp(-S + 0.3, S - 0.3, r.next());
+            let s = lerp(-half + 0.3, half - 0.3, r.next());
             if in_gap(f, s, 0.8) {
                 continue;
             }
@@ -241,22 +251,22 @@ pub fn block(scene: &mut Scene, parent: NodeId, leaves: &mut Leaves, sprites: &m
     // le dessous, arraché du sol : des éclats pendent, plus longs vers le milieu de chaque côté
     let mut u = Rng::new(a.seed + 400);
     let shard = a.tone.shard;
-    for _ in 0..120 {
-        let x = (u.next() * 2.0 - 1.0) * (S - 0.12);
-        let z = (u.next() * 2.0 - 1.0) * (S - 0.12);
-        let edge = S - x.abs().max(z.abs());
+    for _ in 0..120 * k * k {
+        let x = (u.next() * 2.0 - 1.0) * (half - 0.12);
+        let z = (u.next() * 2.0 - 1.0) * (half - 0.12);
+        let edge = half - x.abs().max(z.abs());
         if edge > 1.5 {
             continue;
         }
-        let len = 0.22 + u.next() * u.next() * 0.95 * (0.5 + 0.5 * (x.abs().min(z.abs()) / S * 2.0).cos());
+        let len = 0.22 + u.next() * u.next() * 0.95 * (0.5 + 0.5 * (x.abs().min(z.abs()) / BLOCK * 2.0).cos());
         let rad: f64 = 0.16 + u.next() * 0.26;
         let c = shard[u.index(shard.len())];
         let turn = [PI + (u.next() - 0.5) * 0.3, u.next() * 3.0, (u.next() - 0.5) * 0.3];
         b.add(&Geo::cone(rad.min(edge + 0.1), len, 5), "stone", c, Opts { p: [x, -H - len / 2.0 + 0.03, z], r: turn, ..o() });
     }
-    for i in 0..9 {
-        let s = (u.next() * 2.0 - 1.0) * S * 0.8;
-        let k = S * (0.72 + u.next() * 0.2);
+    for i in 0..9 * k {
+        let s = (u.next() * 2.0 - 1.0) * half * 0.8;
+        let k = half - BLOCK * (0.28 - u.next() * 0.2);
         let f = i % 4;
         let rr = 0.06 + u.next() * 0.09;
         let y = -H - 0.42 - u.next() * 0.35;

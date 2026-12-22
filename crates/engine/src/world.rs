@@ -37,7 +37,7 @@ pub enum Look {
     Drawn(cel::Style),
 }
 
-/// Lampe ponctuelle. Un monde en a six au plus.
+/// Lampe ponctuelle. Un bloc en a six au plus ; dans une grande zone, seules les six plus proches du regard éclairent.
 #[derive(Clone, Copy, Debug)]
 pub struct Lamp {
     pub color: &'static str,
@@ -84,6 +84,8 @@ pub struct Stage {
     pub look: Look,
     pub lamps: Vec<Lamp>,
     pub sparks: Option<cel::sparks::Sparks>,
+    /// Demi-largeur d'une grande zone à parcourir, au lieu d'un bloc posé dans le studio.
+    pub zone: Option<f64>,
 }
 impl Stage {
     pub fn new(look: Look) -> Self {
@@ -93,7 +95,7 @@ impl Stage {
             Look::Drawn(st) => Some(cel::set(&mut scene, st)),
             Look::Pixel(_) => None,
         };
-        Self { scene, root, air: vec![], solids: vec![], look, lamps: vec![], sparks }
+        Self { scene, root, air: vec![], solids: vec![], look, lamps: vec![], sparks, zone: None }
     }
     pub fn drawn(&self) -> Option<&cel::Style> {
         match &self.look {
@@ -168,6 +170,16 @@ pub trait Life {
     fn update(&mut self, stage: &mut Stage, t: &Tick);
     /// Déclenche tout de suite le grand événement du monde, s'il en a un.
     fn event(&mut self) {}
+
+    // --- grandes zones seulement
+    /// Celui que la caméra suit.
+    fn hero(&self) -> Option<DVec3> {
+        None
+    }
+    /// Envoie le héros au point du sol sous ce rayon.
+    fn go(&mut self, _origin: DVec3, _dir: DVec3) {}
+    /// Direction donnée au clavier, sur le sol : x, z. Nulle quand rien n'est enfoncé.
+    fn walk(&mut self, _dir: [f64; 2]) {}
 }
 
 pub struct World {

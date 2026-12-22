@@ -60,8 +60,8 @@ pub fn ground_texture() -> TextureRef {
 }
 
 /// Couches de terre. `p` fait le tour du bloc, pour qu'elles se rejoignent à chaque coin.
-fn strata(p: f64, y: f64, h: f64) -> Rgb {
-    let a = (p / (S * 8.0)) * PI * 2.0;
+fn strata(p: f64, y: f64, h: f64, half: f64) -> Rgb {
+    let a = (p / (half * 8.0)) * PI * 2.0 * scale(half);
     let w = (a * 3.0 + 1.0).sin() * 0.17 + (a * 7.0).sin() * 0.1 + (a * 13.0 + 2.0).sin() * 0.06;
     let d = -y + w;
     let n = noise(p * 1.3, y * 3.1) * 0.7 + noise(p * 3.7, y * 6.0) * 0.3;
@@ -89,15 +89,24 @@ const SOIL: [&str; 4] = ["#6a4639", "#7f553f", "#946647", "#a87850"];
 const ROCK: [&str; 4] = ["#5a5264", "#6b6273", "#7e7583", "#948b94"];
 const DEEP: [&str; 4] = ["#38334a", "#453f58", "#544d67", "#655e77"];
 
+/// Combien de fois le jardin tient dans la largeur d'un bloc.
+fn scale(half: f64) -> f64 {
+    round(half / S)
+}
 pub fn side_texture(face: usize) -> TextureRef {
-    let (wi, hi) = ((S * 2.0 * TEXEL) as i64, (H * TEXEL) as i64);
+    side_of(face, S)
+}
+/// Face d'un bloc de demi-largeur `half`, avec autant de détails au mètre.
+pub fn side_of(face: usize, half: f64) -> TextureRef {
+    let many = scale(half) as usize;
+    let (wi, hi) = ((half * 2.0 * TEXEL) as i64, (H * TEXEL) as i64);
     let (w, hh) = (wi as f64, hi as f64);
     let f = face as f64;
     let mut r = Rng::new(100 + face as u32 * 17);
     make(wi, hi, Options::SURFACE, |t| {
-        t.fill(|i, j| strata(f * S * 2.0 + (i + 0.5) / TEXEL, -(j + 0.5) / TEXEL, hash2(i + f * 200.0, j)));
+        t.fill(|i, j| strata(f * half * 2.0 + (i + 0.5) / TEXEL, -(j + 0.5) / TEXEL, hash2(i + f * 200.0, j), half));
         // cailloux : trois tons, éclairés d'en haut à gauche
-        for _ in 0..62 {
+        for _ in 0..62 * many {
             let cx = r.next() * w;
             let cy = 10.0 + r.next().powf(0.8) * (hh - 14.0);
             let rx = 1.2 + r.next() * r.next() * 5.0;
@@ -117,7 +126,7 @@ pub fn side_texture(face: usize) -> TextureRef {
             }
         }
         // racines
-        for _ in 0..13 {
+        for _ in 0..13 * many {
             let mut x = r.next() * w;
             let mut y = 5.0;
             let len = 10.0 + r.next() * 20.0;
@@ -135,7 +144,7 @@ pub fn side_texture(face: usize) -> TextureRef {
             }
         }
         // éclats de minerai tout en bas
-        for _ in 0..16 {
+        for _ in 0..16 * many {
             let x = r.next() * w;
             let y = 40.0 + r.next() * (hh - 44.0);
             let c = hex(["#f2c45a", "#6fd6d0", "#b58af0"][r.index(3)]);
@@ -160,7 +169,7 @@ pub fn side_texture(face: usize) -> TextureRef {
         let greens = pal(GREENS);
         for i in 0..wi {
             let i = i as f64;
-            let len = 4.0 + (noise((f * S * 2.0 + i / TEXEL) * 3.2, 4.0) * 6.0 + hash2(i, f) * 3.0).floor();
+            let len = 4.0 + (noise((f * half * 2.0 + i / TEXEL) * 3.2, 4.0) * 6.0 + hash2(i, f) * 3.0).floor();
             for j in 0..len as i64 {
                 let j = j as f64;
                 t.set(i, j, mul(at(&greens, 3.0 - (j / len * 4.0).floor()), if j == len - 1.0 { 0.8 } else { 1.0 }));

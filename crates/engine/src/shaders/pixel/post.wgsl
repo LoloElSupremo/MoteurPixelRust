@@ -105,8 +105,8 @@ const SIDES = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(-1.0, 0.0), vec2f(0.0, 1.0)
     let beside = abs(p.xz) - (S - 0.5);
     let edge = length(max(beside, vec2f(0.0))) + min(max(beside.x, beside.y), 0.0);
     let contact = 1.0 - (1.0 - smoothstep(-0.7, 2.4, edge)) * 0.68 * show; // sous le bloc qui flotte
-    c = mix(STUDIO_FAR, STUDIO_FLOOR, exp(away / -190.0));
-    c = mix(c, STUDIO_LINE, line * exp(away / -420.0) * STUDIO_LINES);
+    c = mix(STUDIO_FAR, STUDIO_FLOOR, exp(away / (-190.0 * STUDIO_SPREAD)));
+    c = mix(c, STUDIO_LINE, line * exp(away / (-420.0 * STUDIO_SPREAD)) * STUDIO_LINES);
     c *= (F.pool.rgb * key + 1.0) * contact;
     c += base.rgb * (1.0 - veil);
     alpha = (1.0 - contact) * inside(0.72, 1.0, abs(ndc.x)) * inside(0.8, 1.0, abs(ndc.y));
@@ -119,10 +119,17 @@ const SIDES = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(-1.0, 0.0), vec2f(0.0, 1.0)
   let mid = -(dot(o2, f2) / ff);
   let off = length(o2 + f2 * mid);
   var air = 0.0;
-  if (off < REACH && show > 0.001) {
-    let half = min(sqrt(REACH * REACH - off * off) / sqrt(ff), 13.0);
-    let start = mid - half;
-    let leg = max(min(mid + half, reach) - start, 0.0) / f32(STEPS);
+  if ((ZONE || off < REACH) && show > 0.001) {
+    var start = 0.0;
+    var leg = 0.0;
+    if (ZONE) { // l'air compris entre le sol et la cime des arbres
+      start = (origin.y - 9.0) / -fwd.y;
+      leg = clamp(reach - start, 0.0, 26.0) / f32(STEPS);
+    } else {
+      let half = min(sqrt(REACH * REACH - off * off) / sqrt(ff), 13.0);
+      start = mid - half;
+      leg = max(min(mid + half, reach) - start, 0.0) / f32(STEPS);
+    }
     for (var i = 0; i < STEPS; i++) {
       let p = origin + fwd * (start + leg * (f32(i) + 0.5));
       let h = along(p);
@@ -134,7 +141,7 @@ const SIDES = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(-1.0, 0.0), vec2f(0.0, 1.0)
     air *= leg;
   }
   let ray = 1.0 - exp(air * -0.24);
-  c += mix(F.ray_dim.rgb, F.ray_lit.rgb, ray) * ray * mix(0.2, 0.3, bg) * show * step(cut, 0.5);
+  c += mix(F.ray_dim.rgb, F.ray_lit.rgb, ray) * ray * mix(0.2, 0.3, bg) * select(1.0, 0.6, ZONE) * show * step(cut, 0.5);
   c += textureSampleLevel(t_glow, glow_smp, at, 0.0).rgb * (1.0 - veil);
 
   // --- étalonnage : épaule douce, un peu de saturation, vignette, trame fine

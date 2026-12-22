@@ -3,8 +3,8 @@
 use super::{Cut, FrameData, LampData, Shot};
 use crate::color::Color;
 use crate::math::clamp;
-use crate::view::ortho;
-use crate::world::{Light, Look, Stage};
+use crate::view::{ortho, Camera};
+use crate::world::{Lamp, Light, Look, Stage, MAX_LAMPS};
 use glam::{DMat4, DVec3};
 
 /// Un objet à ombre portée : direction, vue et taille de la carte.
@@ -17,6 +17,8 @@ pub struct Sun {
     proj: DMat4,
     bias: f64,
     normal_bias: f64,
+    /// Demi-largeur couverte par la carte d'ombre.
+    pub half: f64,
 }
 
 /// Le soleil appartient au bloc, pas au regard : les ombres restent en place quand le modèle tourne.
@@ -31,8 +33,12 @@ fn look(from: DVec3, to: DVec3) -> DMat4 {
 }
 
 impl Sun {
-    pub fn new(stage: Option<&Stage>) -> Self {
-        let (dir, view, proj, map, bias, normal_bias) = match stage.and_then(|s| s.drawn().map(|st| (s, st))) {
+    /// Vue du soleil.
+    pub fn eye(&self) -> DMat4 {
+        self.view
+    }
+    pub fn new(stage: Option<&Stage>, camera: &Camera) -> Self {
+        let (dir, view, proj, map, bias, normal_bias, half) = match stage.and_then(|s| s.drawn().map(|st| (s, st))) {
             Some((stage, st)) => {
                 // il flotte avec le bloc, sinon les marches de la carte d'ombre rampent dessus
                 let dir = st.sun_dir();
@@ -41,16 +47,31 @@ impl Sun {
                 let to = DVec3::new(1.2, -2.2, -1.2);
                 let from = place.transform_point3(to + dir * 30.0 * st.wide);
                 let half = 13.0 * st.wide;
-                (dir, look(from, place.transform_point3(to)), ortho(half, half, 1.0, 70.0), 3072, -0.0012, 0.035)
+                (dir, look(from, place.transform_point3(to)), ortho(half, half, 1.0, 70.0), 3072, -0.0012, 0.035, half)
+            }
+            None if stage.is_some_and(|s| s.zone.is_some()) => {
+                // la carte suit le regard, par texels entiers : le bord des ombres ne grouille pas
+                const MAP: u32 = 4096;
+                let dir = block_sun();
+                let ground = camera.half[0].hypot(camera.half[1] / camera.dir.y.max(0.2));
+                let whole = stage.and_then(|s| s.zone).unwrap_or(0.0) * 1.42 + 3.0;
+                let half = [12.0, 17.0, 24.0, 34.0].into_iter().find(|h| *h > ground + 1.5).unwrap_or(whole).min(whole);
+                let texel = half * 2.0 / MAP as f64;
+                let right = DVec3::Y.cross(dir).normalize();
+                let up = dir.cross(right).normalize();
+                let snap = |axis: DVec3| axis * ((camera.focus.dot(axis) / texel).round() * texel);
+                let to = snap(right) + snap(up);
+                let soft = (half / 17.0).max(1.0);
+                (dir, look(to + dir * 100.0, to), ortho(half, half, 1.0, 200.0), MAP, -0.03 * soft / 199.0, 0.03 * soft, half)
             }
             None => {
                 let dir = block_sun();
                 let to = DVec3::new(0.0, -0.5, 0.0);
-                (dir, look(to + dir * 25.0, to), ortho(10.0, 10.0, 1.0, 50.0), 2048, -0.0006, 0.03)
+                (dir, look(to + dir * 25.0, to), ortho(10.0, 10.0, 1.0, 50.0), 2048, -0.0006, 0.03, 10.0)
             }
         };
         let right = DVec3::Y.cross(dir).normalize();
-        Self { dir, right, up: dir.cross(right).normalize(), map, view, proj, bias, normal_bias }
+        Self { dir, right, up: dir.cross(right).normalize(), map, view, proj, bias, normal_bias, half }
     }
 }
 
@@ -60,6 +81,23 @@ fn v4(v: DVec3, w: f64) -> [f32; 4] {
 fn c4(c: &str, k: f64, w: f64) -> [f32; 4] {
     let [r, g, b] = Color::from(c).times(k).f32();
     [r, g, b, w as f32]
+}
+
+/// Les six lampes à allumer : numéro, lampe, force. Dans une grande zone, ce sont les plus proches
+/// du regard ; celle qui va céder sa place s'éteint en douceur.
+fn nearest<'a>(stage: Option<&'a Stage>, c: &Camera) -> Vec<(usize, &'a Lamp, f64)> {
+    let Some(stage) = stage else { return vec![] };
+    let mut all: Vec<_> = stage.lamps.iter().enumerate().map(|(i, l)| (i, l, 1.0)).collect();
+    if all.len() > MAX_LAMPS {
+        let far = |l: &Lamp| DVec3::from(l.at).distance(c.focus);
+        all.sort_by(|a, b| far(a.1).total_cmp(&far(b.1)));
+        let next = far(all[MAX_LAMPS].1);
+        for l in &mut all {
+            l.2 = clamp((next - far(l.1)) / 3.0, 0.0, 1.0);
+        }
+    }
+    all.truncate(MAX_LAMPS);
+    all
 }
 
 /// Données de l'image, puis celles de la passe d'ombre.
@@ -80,13 +118,13 @@ pub fn frame(stage: Option<&Stage>, shot: &Shot, sun: &Sun, w: u32, h: u32) -> (
         Cut::Shade => 2.0,
     };
     let mut lamps = [LampData { at: [0.0, -99.0, 0.0, 1.0], color: [0.0; 4] }; 6];
-    for (i, l) in stage.map_or(&[][..], |s| &s.lamps).iter().take(6).enumerate() {
+    for (i, (n, l, near)) in nearest(stage, c).into_iter().enumerate() {
         let at = v4(l.at.into(), l.reach);
-        let k = i as f64;
+        let k = n as f64;
         let flicker = 1.0 + (shot.time * 7.0 + k * 2.0).sin() * 0.035 + (shot.time * 2.3 + k).sin() * 0.06;
         lamps[i] = match drawn {
             Some(_) => LampData { at, color: c4(l.color, 1.0, l.power * shot.lamps) },
-            None => LampData { at, color: c4(l.color, l.power * clamp((shot.age - 2.2) / 0.8, 0.0, 1.0) * shot.lamps * flicker, 0.0) },
+            None => LampData { at, color: c4(l.color, l.power * clamp((shot.age - 2.2) / 0.8, 0.0, 1.0) * shot.lamps * flicker * near, 0.0) },
         };
     }
     // l'encre s'affine quand on approche
@@ -103,7 +141,7 @@ pub fn frame(stage: Option<&Stage>, shot: &Shot, sun: &Sun, w: u32, h: u32) -> (
         sun_up: v4(sun.up, shot.age),
         key: c4(light.key.0, light.key.1, sun.bias),
         rim_dir: v4(DVec3::new(-sun.dir.x, 0.25, -sun.dir.z).normalize(), sun.normal_bias),
-        rim: c4(light.rim.0, light.rim.1, 0.0),
+        rim: c4(light.rim.0, light.rim.1, sun.half * 2.0),
         fill_dir: v4((c.dir + c.right * 0.5).normalize(), 0.0),
         fill: c4(light.fill.0, fill, 0.0),
         sky: c4(light.sky, light.sky_power, 0.0),

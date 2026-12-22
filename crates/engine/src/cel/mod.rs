@@ -117,7 +117,7 @@ pub fn set(scene: &mut Scene, st: &Style) -> Sparks {
     scene[floor].position.y = -st.below;
     let m = Material::new("cel/studio", shaders::STUDIO).param(0, [st.size as f32, 0.0, 0.0, 0.0]);
     let vertices = Stream::zip(&[(3, g.pos.as_flattened())]);
-    scene.mesh(floor, Mesh { material: Arc::new(m), vertices, index: g.index, instances: None, cast_shadow: false, order: 0 });
+    scene.mesh(floor, Mesh { material: Arc::new(m), vertices, index: g.index, instances: None, cast_shadow: false, order: 0, bounds: None });
 
     let beams = scene.group(Scene::ROOT, "rayons");
     let mut rnd = lehmer(31);

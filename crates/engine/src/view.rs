@@ -19,6 +19,9 @@ const LO: f64 = 0.16;
 const HI: f64 = 1.25;
 const NEAR: f64 = 4.0;
 const FAR: f64 = 0.65;
+/// Grande zone : bornes du zoom et du tangage. De loin, la vue la montre en entier.
+const ZONE_NEAR: f64 = 2.6;
+const ZONE_LO: f64 = 0.34;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pose {
@@ -48,6 +51,8 @@ pub struct View {
     pub canvas: Canvas,
     lens: Option<Lens>,
     half_h: f64,
+    /// Demi-largeur de la grande zone regardée.
+    zone: Option<f64>,
 }
 #[derive(Clone, Copy, Debug)]
 struct Lens {
@@ -75,6 +80,8 @@ pub struct Camera {
     pub zoom: f64,
     /// Hauteur du sol du studio.
     pub floor: f64,
+    /// Point visé.
+    pub focus: DVec3,
 }
 
 impl View {
@@ -82,7 +89,7 @@ impl View {
         let rest = Pose { yaw: FRONT, pitch: 0.56, zoom: 1.0 };
         let target = DVec3::new(0.0, -0.75, 0.0);
         Self {
-            now: rest, to: rest, speed: [0.0; 2], focus: target, target, anchor: None, canvas: Canvas { w: 1, h: 1, px: 1.0 }, lens: None, half_h: 1.0,
+            now: rest, to: rest, speed: [0.0; 2], focus: target, target, anchor: None, canvas: Canvas { w: 1, h: 1, px: 1.0 }, lens: None, half_h: 1.0, zone: None,
         }
     }
     /// Choisit l'objectif du monde regardé. À faire suivre d'un `resize`.
@@ -90,10 +97,33 @@ impl View {
         self.lens = drawn.map(|s| Lens { wide: s.wide, pitch: s.pitch });
         self.target.y = drawn.map_or(-0.75, |s| s.middle);
     }
+    /// Prépare la vue d'une grande zone, ou d'un bloc ordinaire. À appeler après `look_at`.
+    pub fn survey(&mut self, zone: Option<f64>) {
+        self.zone = zone;
+    }
+    /// Zoom qui fait tenir toute la zone à l'écran.
+    fn whole(half: f64) -> f64 {
+        VIEW / (half * 3.05)
+    }
+    /// Bornes du zoom.
+    fn range(&self) -> (f64, f64) {
+        self.zone.map_or((FAR, NEAR), |r| (Self::whole(r), ZONE_NEAR))
+    }
+    /// Suit le héros d'une grande zone ; en prenant du recul, la vue se recentre sur la zone entière.
+    pub fn follow(&mut self, hero: DVec3, dt: f64) {
+        let Some(half) = self.zone else { return };
+        let far = Self::whole(half);
+        let near = crate::math::smooth(far, far * 2.4, self.now.zoom);
+        let to = self.target.lerp(hero + DVec3::Y * 0.7, near);
+        self.focus += (to - self.focus) * (1.0 - (-dt * 7.0).exp());
+    }
     /// Se place au repos, ou au départ de l'intro.
     pub fn rest(&mut self, intro: bool) {
         self.to = Pose { yaw: FRONT, pitch: self.lens.map_or(0.56, |l| l.pitch), zoom: 1.0 };
         self.now = if intro { Pose { yaw: FRONT - 1.9, pitch: if self.lens.is_some() { 0.8 } else { 0.95 }, zoom: 0.72 } } else { self.to };
+        if let (true, Some(half)) = (intro, self.zone) {
+            self.now = Pose { yaw: FRONT - 0.5, pitch: 0.8, zoom: Self::whole(half) };
+        }
         self.speed = [0.0; 2];
         self.focus = self.target;
         self.anchor = None;
@@ -131,26 +161,31 @@ impl View {
         self.speed = [clamp(lerp(self.speed[0], yaw / dt, 0.35), -4.5, 4.5), clamp(lerp(self.speed[1], pitch / dt, 0.35), -2.0, 2.0)];
     }
     pub fn zoom_by(&mut self, k: f64, anchor: impl FnOnce() -> DVec3) {
-        self.to.zoom = clamp(self.to.zoom * k, FAR, NEAR);
-        if k > 1.0 {
+        let (far, near) = self.range();
+        self.to.zoom = clamp(self.to.zoom * k, far, near);
+        if k > 1.0 && self.zone.is_none() {
             self.anchor = Some(anchor());
         }
     }
     /// Fait glisser la vue. `held` : un doigt tient le bloc ; `age` : seconde de l'intro.
     pub fn steer(&mut self, dt: f64, age: f64, held: bool) {
+        let lo = if self.zone.is_some() { ZONE_LO } else { LO };
         if held {
-            self.to.pitch = clamp(self.to.pitch, LO - 0.08, HI + 0.08);
+            self.to.pitch = clamp(self.to.pitch, lo - 0.08, HI + 0.08);
         } else {
             self.to.yaw += self.speed[0] * dt;
             self.to.pitch += self.speed[1] * dt;
             self.speed = self.speed.map(|v| v * (-dt * 3.2).exp());
-            self.to.pitch = lerp(self.to.pitch, clamp(self.to.pitch, LO, HI), 1.0 - (-dt * 9.0).exp());
+            self.to.pitch = lerp(self.to.pitch, clamp(self.to.pitch, lo, HI), 1.0 - (-dt * 9.0).exp());
         }
         let ease = 1.0 - (-dt * if age < 3.0 && !held { 1.9 } else { 15.0 }).exp();
         self.now.yaw += (self.to.yaw - self.now.yaw) * ease;
         self.now.pitch += (self.to.pitch - self.now.pitch) * ease;
         let was = self.now.zoom.max(1.0);
         self.now.zoom += (self.to.zoom - self.now.zoom) * (1.0 - (-dt * if age < 3.0 { 2.2 } else { 10.0 }).exp());
+        if self.zone.is_some() {
+            return; // `follow` s'occupe du point visé
+        }
         let now = self.now.zoom.max(1.0);
         if let (true, Some(a)) = (now > was, self.anchor) {
             self.focus = (self.focus - a) * (was / now) + a;
@@ -180,7 +215,21 @@ impl View {
                 DVec4::new(0.0, 0.0, -far * near / (far - near), 0.0),
             );
             let half = [hh * aspect / zoom, hh / zoom];
-            return Camera { right, up, dir, position, view: look(position), proj, half, near, far, px: self.unit() / zoom, yaw, zoom, floor: 0.0 };
+            return Camera { right, up, dir, position, view: look(position), proj, half, near, far, px: self.unit() / zoom, yaw, zoom, floor: 0.0, focus: self.focus };
+        }
+        if let Some(r) = self.zone {
+            // la vue avance par pixels entiers : le décor glisse sans scintiller
+            let px = self.unit() / zoom;
+            let whole = |axis: DVec3| axis * (round(self.focus.dot(axis) / px) * px - self.focus.dot(axis));
+            let centre = self.focus + whole(right) + whole(up);
+            let away = r * 4.0;
+            let position = centre + dir * away;
+            let half = [hh * aspect / zoom, hh / zoom];
+            let (near, far) = (1.0, away * 2.2);
+            return Camera {
+                right, up, dir, position, view: look(position), proj: ortho(half[0], half[1], near, far), half, near, far, px, yaw, zoom,
+                floor: -H - STUDIO.gap, focus: centre,
+            };
         }
         let step = self.unit() / zoom / cp;
         let sway = if hover { round((time / STUDIO.period * std::f64::consts::TAU).sin() * STUDIO.sway / step) * step } else { 0.0 };
@@ -190,7 +239,7 @@ impl View {
         let (near, far) = (1.0, 90.0);
         Camera {
             right, up, dir, position, view: look(position), proj: ortho(half[0], half[1], near, far), half, near, far,
-            px: self.unit() / zoom, yaw, zoom, floor: -H - STUDIO.gap - sway,
+            px: self.unit() / zoom, yaw, zoom, floor: -H - STUDIO.gap - sway, focus: centre,
         }
     }
     /// Rayon sous un point de l'écran (−1 à 1), et le point du plan de visée.
@@ -201,7 +250,7 @@ impl View {
             return (c.position, (at - c.position).normalize(), at);
         }
         let origin = c.position + c.right * (x * c.half[0]) + c.up * (y * c.half[1]);
-        (origin, -c.dir, origin - c.dir * 40.0)
+        (origin, -c.dir, origin - c.dir * (c.position - c.focus).length())
     }
 }
 impl Default for View {

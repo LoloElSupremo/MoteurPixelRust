@@ -20,7 +20,7 @@ pub fn build(scene: &mut Scene, parent: NodeId) -> NodeId {
     scene.at(pond, (S + 0.55) / 2.0 + 0.03, WATER_Y, 2.45);
     scene.mesh(pond, surface(&g, Material::new("garden/pond", POND).texture(&data), false));
 
-    fall(scene, group, Fall { z: 2.5, width: 0.78, top: WATER_Y, bottom: POOL_Y - 0.02, tones: ["#2f9ab4", "#5cc9d0", "#a6ecea", "#f2fffb"], glow: 0.16 });
+    fall(scene, group, Fall { x: S, z: 2.5, width: 0.78, top: WATER_Y, bottom: POOL_Y - 0.02, tones: ["#2f9ab4", "#5cc9d0", "#a6ecea", "#f2fffb"], glow: 0.16 });
 
     let mut g = Geo::circle(1.2, 20);
     g.transform(&flat);

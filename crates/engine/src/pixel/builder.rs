@@ -112,6 +112,7 @@ impl Builder {
     pub fn build(self, look: &mut Look, scene: &mut Scene, parent: NodeId, name: &str) -> NodeId {
         let node = scene.group(parent, name);
         for (mat, data) in self.parts {
+            let bounds = crate::scene::bounds(&data, LAYOUT.iter().sum::<u32>() as usize, 0.05);
             scene.mesh(
                 node,
                 Mesh {
@@ -121,6 +122,7 @@ impl Builder {
                     instances: None,
                     cast_shadow: mat != "glow",
                     order: 0,
+                    bounds,
                 },
             );
         }

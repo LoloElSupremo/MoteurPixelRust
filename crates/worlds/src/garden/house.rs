@@ -38,7 +38,7 @@ impl Window {
     fn small(at: [f64; 3], face: f64) -> Self {
         Self { at, face, w: 0.42, h: 0.42, shutters: false, flowers: false }
     }
-    fn build(&self, b: &mut Builder, sprites: &mut Sprites) {
+    fn build(&self, b: &mut Builder, sprites: &mut Sprites, [x0, y0, z0]: [f64; 3]) {
         let (w, h) = (self.w, self.h);
         b.m = DMat4::from_translation(self.at.into()) * DMat4::from_rotation_y(self.face);
         b.cuboid("wood", CREAM, [w + 0.16, h + 0.16, 0.1], [0.0, 0.0, 0.02], o());
@@ -61,14 +61,15 @@ impl Window {
                 let k = i as f64;
                 let v = b.m.transform_point3(DVec3::new(-w / 2.0 - 0.02 + (k * (w + 0.04)) / 5.0, -h / 2.0 - 0.08, 0.17 + (i % 2) as f64 * 0.06));
                 let id = [sprite::rose, sprite::buttercup, sprite::rose, sprite::daisy][i % 4];
-                sprites.add([v.x + HOUSE.x, v.y, v.z + HOUSE.z], id, 0.36, Sprite { delay: Some(2.3 + k * 0.05), sway: 0.5, ..Default::default() });
+                sprites.add([v.x + x0, v.y + y0, v.z + z0], id, 0.36, Sprite { delay: Some(2.3 + k * 0.05), sway: 0.5, ..Default::default() });
             }
         }
         b.m = DMat4::IDENTITY;
     }
 }
 
-pub fn build(look: &mut Look, scene: &mut Scene, parent: NodeId, leaves: &mut Leaves, sprites: &mut Sprites) -> NodeId {
+/// La maison, son centre posé en `at`.
+pub fn build(look: &mut Look, scene: &mut Scene, parent: NodeId, leaves: &mut Leaves, sprites: &mut Sprites, at: [f64; 3]) -> NodeId {
     let mut builder = Builder::new();
     let b = &mut builder;
     let mut r = Rng::new(3);
@@ -157,7 +158,7 @@ pub fn build(look: &mut Look, scene: &mut Scene, parent: NodeId, leaves: &mut Le
         Window::new([-0.95, sill, -z1], PI, 0.68),
         Window::new([0.75, sill, -z1], PI, 0.68),
     ] {
-        win.build(b, sprites);
+        win.build(b, sprites, at);
     }
 
     // porte, marches et porche
@@ -207,12 +208,12 @@ pub fn build(look: &mut Look, scene: &mut Scene, parent: NodeId, leaves: &mut Le
     }
 
     let g = builder.build(look, scene, parent, "maison");
-    scene.at(g, HOUSE.x, 0.0, HOUSE.z);
+    scene.at(g, at[0], at[1], at[2]);
 
     // lierre sur deux coins et à l'arrière
     let mut ivy = |x: f64, y: f64, z: f64, nx: f64, nz: f64| {
         let leaf = Leaf { ramp: ramp::ivy, size: 0.36, sway: 0.25, delay: 2.0 + y * 0.35, ..Default::default() };
-        leaves.add(DVec3::new(x + HOUSE.x, y, z + HOUSE.z), DVec3::new(nx, 0.35, nz).normalize(), leaf);
+        leaves.add(DVec3::new(x + at[0], y + at[1], z + at[2]), DVec3::new(nx, 0.35, nz).normalize(), leaf);
     };
     for _ in 0..95 {
         let y = r.next() * 2.6;

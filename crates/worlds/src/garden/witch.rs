@@ -64,8 +64,9 @@ const TRAIL: usize = 18;
 const HIP: f64 = 0.34;
 const SHOULDER: [f64; 3] = [0.15, 0.8, 0.0];
 
-pub struct Witch {
-    root: NodeId,
+/// La figurine : elle sait se tenir, marcher, balayer, saluer et voler, mais pas où aller.
+pub struct Figure {
+    pub root: NodeId,
     body: NodeId,
     head: NodeId,
     lids: NodeId,
@@ -75,6 +76,23 @@ pub struct Witch {
     legs: [NodeId; 2],
     /// Gauche (qui salue), puis droite.
     arms: [NodeId; 2],
+}
+/// Ce que fait la figurine ; chaque geste va de 0 à 1.
+#[derive(Clone, Copy, Default)]
+pub struct Pose {
+    pub time: f64,
+    /// Angle de la foulée.
+    pub step: f64,
+    pub walk: f64,
+    pub sweep: f64,
+    pub wave: f64,
+    /// À cheval sur le balai, puis lancée en l'air.
+    pub ride: f64,
+    pub air: f64,
+}
+/// La sorcière du jardin et sa promenade.
+pub struct Witch {
+    fig: Figure,
     route: CatmullRom,
     trail: Vec<NodeId>,
 }
@@ -83,7 +101,7 @@ fn put(o: Opts, s: [f64; 3]) -> Opts {
     Opts { s, ..o }
 }
 
-impl Witch {
+impl Figure {
     pub fn new(look: &mut Look, scene: &mut Scene, parent: NodeId) -> Self {
         let root = scene.group(parent, "sorcière");
         let body = scene.group(root, "corps");
@@ -176,88 +194,12 @@ impl Witch {
         b.cyl("flat", "#b87f34", [0.14, 0.13, 0.05], [0.0, -0.545, 0.0], put(seg(8), [1.0, 1.0, 0.65]));
         let broom = b.build(look, scene, body, "balai");
 
-        // le vol commence et finit là où elle s'arrête sur le chemin
-        let ground = DVec3::new(path_x(GATE), height(path_x(GATE), GATE) + 0.03, GATE);
-        let mut route = vec![ground, ground + DVec3::new(0.45, 0.2, 0.1)];
-        route.extend(FLIGHT.map(DVec3::from));
-        route.extend([DVec3::new(-1.3, 1.4, 3.1), ground + DVec3::new(-0.45, 0.2, -0.05), ground]);
-        let trail = (0..TRAIL)
-            .map(|i| {
-                let mut b = Builder::new();
-                b.rock("glow", glow_color(["#ffd75e", "#c79bff", "#fff2c0"][i % 3], 1.8), 0.1, [0.0; 3], o());
-                b.build(look, scene, parent, "étincelle")
-            })
-            .collect();
-
-        Self { root, body, head, lids, tip, cloak, broom, legs, arms, route: CatmullRom::new(route, false), trail }
+        Self { root, body, head, lids, tip, cloak, broom, legs, arms }
     }
 
-    /// Lieu et orientation après la part `k` du vol.
-    fn flight(&self, k: f64) -> (DVec3, DQuat) {
-        let (a, b) = (self.route.at((k - 0.012).max(0.0)), self.route.at((k + 0.012).min(1.0)));
-        let d = b - a;
-        let yaw = d.x.atan2(d.z);
-        let rise = clamp((d.y / d.x.hypot(d.z).max(1e-6)).atan(), -0.45, 0.45);
-        // elle penche vers l'intérieur du virage
-        let (e, f) = (self.route.at((k - 0.03).max(0.0)), self.route.at((k + 0.03).min(1.0)));
-        let here = self.route.at(k);
-        let (u, v) = (here - e, f - here);
-        let bend = (u.z * v.x - u.x * v.z) / (u.length() * v.length()).max(1e-6);
-        let edge = smooth(0.0, 0.06, k) * smooth(0.0, 0.06, 1.0 - k);
-        (here, DQuat::from_rotation_y(yaw) * DQuat::from_rotation_x(-rise * edge) * DQuat::from_rotation_z(clamp(-bend * 0.8, -0.5, 0.5) * edge))
-    }
-
-    pub fn update(&self, s: &mut Scene, t: &Tick) {
-        let time = t.time;
-        s[self.root].visible = t.age > 2.2;
-        // la promenade ne dépend que de l'heure ; elle commence avec la visite
-        let p = (time - 40.0).rem_euclid(ROUND);
-        let way = smooth(SWEEP, DOWN, p) - smooth(TURN, UP, p);
-        let z = lerp(DOOR, GATE, way);
-        let x = path_x(z);
-        let pace = 6.0 * if p < DOWN { ease_speed(SWEEP, DOWN, p) } else { ease_speed(TURN, UP, p) };
-        let walk = clamp01(pace);
-        let sweep = smooth(0.0, 0.8, p) * (1.0 - smooth(SWEEP - 1.0, SWEEP - 0.2, p));
-        let wave = smooth(DOWN - 0.3, DOWN + 0.5, p) * (1.0 - smooth(WAVE - 1.0, WAVE - 0.2, p));
-
-        // le regard suit le chemin, se tourne vers nous pour saluer, puis fait demi-tour
-        let along = ((path_x(z + 0.05) - path_x(z - 0.05)) / 0.1).atan() * walk.max(sweep);
-        let back = smooth(FOOT, TURN, p) + smooth(UP, ROUND, p);
-        let yaw = along + back * PI + wave * 0.65;
-        let step = way * (GATE - DOOR) * 11.0;
-        let pop = clamp01((t.age - 2.2) / 0.5) * SIZE;
-        s.at(self.root, x, height(x, z) + 0.03, z).turn(self.root, 0.0, yaw, 0.0);
-        s[self.root].scale = DVec3::splat(pop);
-
-        // --- vol : `ride` va de 0, à pied, à 1, sur le balai
-        let ride = smooth(WAVE, MOUNT, p) * (1.0 - smooth(LAND, FOOT, p));
-        let gone = |p: f64| cruise((p - MOUNT) / (LAND - MOUNT));
-        let air = smooth(MOUNT, MOUNT + 2.0, p) * (1.0 - smooth(LAND - 2.0, LAND, p));
-        if ride > 0.0 {
-            let (at, facing) = self.flight(gone(p));
-            let hop = (ride * PI).sin() * 0.18;
-            let bob = (time * 2.7).sin() * 0.06 * air;
-            let root = &mut s[self.root];
-            root.position = at + DVec3::Y * (hop + bob);
-            root.rotation = root.rotation.slerp(facing, ride);
-        }
-        for (i, star) in self.trail.iter().enumerate() {
-            // chacune marque un endroit où le balai est passé, et s'y éteint
-            const LIFE: f64 = 1.5;
-            let turn = (p / LIFE - i as f64 / TRAIL as f64).rem_euclid(1.0);
-            let born = p - turn * LIFE;
-            let lit = born > MOUNT + 0.6 && born < LAND - 0.8;
-            s[*star].visible = lit && t.age > 2.2;
-            if lit {
-                let (at, facing) = self.flight(gone(born));
-                let n = i as f64 * 2.4;
-                let drift = DVec3::new(n.sin() * 0.16, 0.36 + (n * 1.7).cos() * 0.1 - turn * 0.5, -0.85);
-                s[*star].position = at + facing * drift;
-                s[*star].scale = DVec3::splat((1.0 - turn) * (0.7 + 0.3 * (time * 9.0 + n).sin()));
-                s.turn(*star, time * 2.0 + n, time * 1.4, 0.0);
-            }
-        }
-
+    /// Met les membres en place ; le lieu et l'orientation de `root` restent à l'appelant.
+    pub fn pose(&self, s: &mut Scene, p: &Pose) {
+        let Pose { time, step, walk, sweep, wave, ride, air } = *p;
         for (leg, side) in self.legs.into_iter().zip(SIDES) {
             s.turn(leg, side * step.sin() * 0.6 * walk + ride * (0.75 + side * (time * 1.8).sin() * 0.12), 0.0, 0.0);
         }
@@ -293,6 +235,95 @@ impl Witch {
     }
 }
 
+impl Witch {
+    pub fn new(look: &mut Look, scene: &mut Scene, parent: NodeId) -> Self {
+        let fig = Figure::new(look, scene, parent);
+        // le vol commence et finit là où elle s'arrête sur le chemin
+        let ground = DVec3::new(path_x(GATE), height(path_x(GATE), GATE) + 0.03, GATE);
+        let mut route = vec![ground, ground + DVec3::new(0.45, 0.2, 0.1)];
+        route.extend(FLIGHT.map(DVec3::from));
+        route.extend([DVec3::new(-1.3, 1.4, 3.1), ground + DVec3::new(-0.45, 0.2, -0.05), ground]);
+        let trail = (0..TRAIL)
+            .map(|i| {
+                let mut b = Builder::new();
+                b.rock("glow", glow_color(["#ffd75e", "#c79bff", "#fff2c0"][i % 3], 1.8), 0.1, [0.0; 3], o());
+                b.build(look, scene, parent, "étincelle")
+            })
+            .collect();
+
+        Self { fig, route: CatmullRom::new(route, false), trail }
+    }
+
+    /// Lieu et orientation après la part `k` du vol.
+    fn flight(&self, k: f64) -> (DVec3, DQuat) {
+        let (a, b) = (self.route.at((k - 0.012).max(0.0)), self.route.at((k + 0.012).min(1.0)));
+        let d = b - a;
+        let yaw = d.x.atan2(d.z);
+        let rise = clamp((d.y / d.x.hypot(d.z).max(1e-6)).atan(), -0.45, 0.45);
+        // elle penche vers l'intérieur du virage
+        let (e, f) = (self.route.at((k - 0.03).max(0.0)), self.route.at((k + 0.03).min(1.0)));
+        let here = self.route.at(k);
+        let (u, v) = (here - e, f - here);
+        let bend = (u.z * v.x - u.x * v.z) / (u.length() * v.length()).max(1e-6);
+        let edge = smooth(0.0, 0.06, k) * smooth(0.0, 0.06, 1.0 - k);
+        (here, DQuat::from_rotation_y(yaw) * DQuat::from_rotation_x(-rise * edge) * DQuat::from_rotation_z(clamp(-bend * 0.8, -0.5, 0.5) * edge))
+    }
+
+    pub fn update(&self, s: &mut Scene, t: &Tick) {
+        let time = t.time;
+        s[self.fig.root].visible = t.age > 2.2;
+        // la promenade ne dépend que de l'heure ; elle commence avec la visite
+        let p = (time - 40.0).rem_euclid(ROUND);
+        let way = smooth(SWEEP, DOWN, p) - smooth(TURN, UP, p);
+        let z = lerp(DOOR, GATE, way);
+        let x = path_x(z);
+        let pace = 6.0 * if p < DOWN { ease_speed(SWEEP, DOWN, p) } else { ease_speed(TURN, UP, p) };
+        let walk = clamp01(pace);
+        let sweep = smooth(0.0, 0.8, p) * (1.0 - smooth(SWEEP - 1.0, SWEEP - 0.2, p));
+        let wave = smooth(DOWN - 0.3, DOWN + 0.5, p) * (1.0 - smooth(WAVE - 1.0, WAVE - 0.2, p));
+
+        // le regard suit le chemin, se tourne vers nous pour saluer, puis fait demi-tour
+        let along = ((path_x(z + 0.05) - path_x(z - 0.05)) / 0.1).atan() * walk.max(sweep);
+        let back = smooth(FOOT, TURN, p) + smooth(UP, ROUND, p);
+        let yaw = along + back * PI + wave * 0.65;
+        let step = way * (GATE - DOOR) * 11.0;
+        let pop = clamp01((t.age - 2.2) / 0.5) * SIZE;
+        s.at(self.fig.root, x, height(x, z) + 0.03, z).turn(self.fig.root, 0.0, yaw, 0.0);
+        s[self.fig.root].scale = DVec3::splat(pop);
+
+        // --- vol : `ride` va de 0, à pied, à 1, sur le balai
+        let ride = smooth(WAVE, MOUNT, p) * (1.0 - smooth(LAND, FOOT, p));
+        let gone = |p: f64| cruise((p - MOUNT) / (LAND - MOUNT));
+        let air = smooth(MOUNT, MOUNT + 2.0, p) * (1.0 - smooth(LAND - 2.0, LAND, p));
+        if ride > 0.0 {
+            let (at, facing) = self.flight(gone(p));
+            let hop = (ride * PI).sin() * 0.18;
+            let bob = (time * 2.7).sin() * 0.06 * air;
+            let root = &mut s[self.fig.root];
+            root.position = at + DVec3::Y * (hop + bob);
+            root.rotation = root.rotation.slerp(facing, ride);
+        }
+        for (i, star) in self.trail.iter().enumerate() {
+            // chacune marque un endroit où le balai est passé, et s'y éteint
+            const LIFE: f64 = 1.5;
+            let turn = (p / LIFE - i as f64 / TRAIL as f64).rem_euclid(1.0);
+            let born = p - turn * LIFE;
+            let lit = born > MOUNT + 0.6 && born < LAND - 0.8;
+            s[*star].visible = lit && t.age > 2.2;
+            if lit {
+                let (at, facing) = self.flight(gone(born));
+                let n = i as f64 * 2.4;
+                let drift = DVec3::new(n.sin() * 0.16, 0.36 + (n * 1.7).cos() * 0.1 - turn * 0.5, -0.85);
+                s[*star].position = at + facing * drift;
+                s[*star].scale = DVec3::splat((1.0 - turn) * (0.7 + 0.3 * (time * 9.0 + n).sin()));
+                s.turn(*star, time * 2.0 + n, time * 1.4, 0.0);
+            }
+        }
+
+        self.fig.pose(s, &Pose { time, step, walk, sweep, wave, ride, air });
+    }
+}
+
 /// Avance régulière, avec départ et arrivée en douceur.
 fn cruise(k: f64) -> f64 {
     const RAMP: f64 = 0.16;
@@ -321,7 +352,7 @@ mod tests {
     fn moves_smoothly() {
         let mut s = Scene::new();
         let w = Witch::new(&mut Look::new(), &mut s, Scene::ROOT);
-        let parts = [w.root, w.body, w.head, w.cloak, w.broom, w.legs[0], w.arms[0], w.arms[1]];
+        let parts = [w.fig.root, w.fig.body, w.fig.head, w.fig.cloak, w.fig.broom, w.fig.legs[0], w.fig.arms[0], w.fig.arms[1]];
         let mut was: Option<Vec<(DVec3, pixel_engine::glam::DQuat)>> = None;
         for i in 0..(ROUND * 1.2 * 60.0) as usize {
             let time = 45.0 + i as f64 / 60.0;

@@ -3,12 +3,12 @@
 mod air;
 mod critters;
 mod cube;
-mod house;
+pub(crate) mod house;
 mod layout;
 mod plants;
-mod textures;
+pub(crate) mod textures;
 mod water;
-mod witch;
+pub(crate) mod witch;
 
 use critters::Critters;
 use layout::*;
@@ -68,7 +68,7 @@ fn build() -> World {
     let ground = textures::ground_texture();
 
     let cube = cube::build(m, s, root, &ground, &mut leaves, &mut sprites);
-    let house = house::build(m, s, root, &mut leaves, &mut sprites);
+    let house = house::build(m, s, root, &mut leaves, &mut sprites, [HOUSE.x, 0.0, HOUSE.z]);
     let oak = plants::oak(m, s, root, &mut leaves);
     let cherry = plants::cherry(m, s, root, &mut leaves);
     let garden = plants::garden(m, s, root, &mut leaves, &mut sprites);
@@ -80,7 +80,7 @@ fn build() -> World {
     let bare = |x: f64, z: f64| {
         pond_d(x, z) < 0.24 || path_d(x, z) < 0.12 || house_d(x, z) < 0.12 || bed_d(x, z) < 0.08 || (x - OAK.x).hypot(z - OAK.z) < 0.4 || (x - CHERRY.x).hypot(z - CHERRY.z) < 0.25
     };
-    grass(m, s, root, Grass { ground, height: &height, bare: &bare, tone: GRASS_TONE, size: 1.0 });
+    grass(m, s, root, Grass { ground, height: &height, bare: &bare, tone: GRASS_TONE, size: 1.0, half: S, tile: None });
     leaves.build(m, s, root);
     sprites.build(s, root);
     stage.air = vec![air::build(s, root)];

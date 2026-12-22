@@ -1,6 +1,6 @@
 // Boîte à outils du rendu pixel art : vent, apparition, nuages, lumière, ombres.
 
-const S = 5.75;
+// S (demi-largeur du monde) et ZONE (vrai dans une grande zone) viennent de render/mod.rs
 const PI = 3.141592653589793;
 const SPOT = 8.7;
 const FAR = 46.0;
@@ -56,8 +56,10 @@ fn cloud(q: vec2f) -> vec2f { return textureSampleLevel(cloud_tex, cloud_smp, q,
 fn inside(a: f32, b: f32, x: f32) -> f32 { return 1.0 - smoothstep(a, b, x); }
 fn across(p: vec3f) -> vec2f { let d = p - AIM; return vec2f(dot(d, F.sun_right.xyz), dot(d, F.sun_up.xyz)); }
 fn along(p: vec3f) -> f32 { return dot(p - AIM, F.sun.xyz); }
-fn open(q: vec2f, h: f32) -> vec2f { return q * (FAR / (FAR - h)); }
-fn spot(q: vec2f) -> f32 { return inside(SPOT * 0.55, SPOT * 1.1, length(q * vec2f(0.94, 1.12))); }
+// une grande zone est en plein jour : rayons parallèles, sans cercle de lumière
+fn open(q: vec2f, h: f32) -> vec2f { return q * select(FAR / (FAR - h), 1.0, ZONE); }
+fn spot(q: vec2f) -> f32 { return select(spot_at(q), 1.0, ZONE); }
+fn spot_at(q: vec2f) -> f32 { return inside(SPOT * 0.55, SPOT * 1.1, length(q * vec2f(0.94, 1.12))); }
 fn gaps(q: vec2f) -> f32 {
   let t = now();
   let big = cloud(q * 0.043 + vec2f(t * 0.0045, t * -0.003)).r;
@@ -85,7 +87,8 @@ fn sunlight(p: vec3f, n: vec3f) -> f32 {
   let c = vec3f(s.x, 1.0 - s.y, s.z + F.key.w);
   if (any(c.xy < vec2f(0.0)) || any(c.xy > vec2f(1.0)) || c.z > 1.0) { return 1.0; }
   var sum = 0.0;
-  for (var i = 0; i < 9; i++) { sum += textureSampleCompareLevel(shadow_map, shadow_cmp, c.xy + TAPS[i], c.z); }
+  for (var i = 0; i < 9; i++) { sum += textureSampleCompareLevel(shadow_map, shadow_cmp, c.xy + TAPS[i] * (20.0 / F.rim.w), c.z); }
+  if (ZONE) { return sum / 9.0 * (gaps(across(p)) + 0.8); }
   let q = vec2f(c.x - 0.5, 0.5 - c.y) * 20.0;
   let h = 24.0 - c.z * 49.0;
   return sum / 9.0 * (gaps(open(q, h)) + 0.8) * mix(0.45, 1.0, spot(q));
