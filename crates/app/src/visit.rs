@@ -265,6 +265,9 @@ impl Visit {
         for age in [INTRO - 0.1, 20.0] {
             w.update(Tick { time: time + AHEAD, dt: 0.0, age, bob: 0.0, yaw, held: true });
         }
+        // une grande zone tient en peu de pixels : on la dessine plus fine, puis on la réduit
+        let (small, fine) = (size, if w.stage.zone.is_some() { 5 } else { 1 });
+        let size = size * fine;
         let mut view = View::new();
         let drawn = w.stage.drawn();
         view.look_at(drawn);
@@ -287,6 +290,7 @@ impl Visit {
         if let Some(was) = was {
             self.fetch(was);
         }
-        image::RgbaImage::from_raw(size, size, out).expect("taille de la vignette")
+        let out = image::RgbaImage::from_raw(size, size, out).expect("taille de la vignette");
+        if fine == 1 { out } else { image::imageops::thumbnail(&out, small, small) }
     }
 }

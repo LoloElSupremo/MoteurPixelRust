@@ -2,12 +2,13 @@
 
 pub mod garden;
 pub mod lighthouse;
+pub mod plains;
 pub mod template;
 
 use pixel_engine::world::Meta;
 
 /// Dans l'ordre du menu.
-pub const WORLDS: &[Meta] = &[lighthouse::META, garden::META];
+pub const WORLDS: &[Meta] = &[lighthouse::META, garden::META, plains::META];
 
 /// Retrouve un monde, le modèle compris.
 pub fn find(id: &str) -> Option<&'static Meta> {
@@ -34,7 +35,8 @@ mod tests {
             w.stage.scene.at(w.stage.root, 0.0, 0.0, 0.0);
             w.update(Tick { time: 40.0 + age, dt: 0.05, age, bob: 0.0, yaw: 0.0, held: false });
         }
-        assert!(w.stage.lamps.len() <= MAX_LAMPS);
+        // une grande zone allume les lampes proches du regard ; un bloc les montre toutes
+        assert!(w.stage.zone.is_some() || w.stage.lamps.len() <= MAX_LAMPS);
         assert!(!w.stage.solids.is_empty());
         assert!(w.stage.scene.world().iter().flatten().all(|m| m.is_finite()), "un objet s'est perdu");
     }
@@ -45,6 +47,10 @@ mod tests {
     #[test]
     fn lighthouse_lives() {
         live("lighthouse");
+    }
+    #[test]
+    fn plains_lives() {
+        live("plains");
     }
     #[test]
     fn template_lives() {

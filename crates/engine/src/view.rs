@@ -114,6 +114,9 @@ impl View {
         let Some(half) = self.zone else { return };
         let far = Self::whole(half);
         let near = crate::math::smooth(far, far * 2.4, self.now.zoom);
+        // près du bord, elle le laisse s'écarter du milieu plutôt que de montrer le vide
+        let keep = half - (5.5 / self.now.zoom.max(1.0)).min(5.5);
+        let hero = DVec3::new(hero.x.clamp(-keep, keep), hero.y, hero.z.clamp(-keep, keep));
         let to = self.target.lerp(hero + DVec3::Y * 0.7, near);
         self.focus += (to - self.focus) * (1.0 - (-dt * 7.0).exp());
     }

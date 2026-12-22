@@ -44,6 +44,7 @@ const SIDES = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(-1.0, 0.0), vec2f(0.0, 1.0)
   let cut = F.lens.z;
   let bg = max(step(0.9999, depth), veil);
   var alpha = 1.0;
+  var near = 1.0; // autour d'une grande zone, la lumière s'éteint avec la distance
 
   // La caméra est orthographique : une seule direction, une origine par pixel.
   let ndc = vec2f(at.x * 2.0 - 1.0, at.y * -2.0 + 1.0);
@@ -100,10 +101,11 @@ const SIDES = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(-1.0, 0.0), vec2f(0.0, 1.0)
       hit += lit(p + vec3f(cos(k) * r, 0.0, sin(k) * r)) * 0.05;
     }
     let q = open(across(p), along(p));
-    let key = hit * show * spot(q) * (gaps(q) * 0.85 + 0.15);
     let away = dot(p.xz, p.xz);
     let beside = abs(p.xz) - (S - 0.5);
     let edge = length(max(beside, vec2f(0.0))) + min(max(beside.x, beside.y), 0.0);
+    if (ZONE) { near = pow(inside(0.0, S * 0.75, edge), 2.0); }
+    let key = hit * show * spot(q) * (gaps(q) * 0.85 + 0.15) * near;
     let contact = 1.0 - (1.0 - smoothstep(-0.7, 2.4, edge)) * 0.68 * show; // sous le bloc qui flotte
     c = mix(STUDIO_FAR, STUDIO_FLOOR, exp(away / (-190.0 * STUDIO_SPREAD)));
     c = mix(c, STUDIO_LINE, line * exp(away / (-420.0 * STUDIO_SPREAD)) * STUDIO_LINES);
@@ -141,7 +143,7 @@ const SIDES = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(-1.0, 0.0), vec2f(0.0, 1.0)
     air *= leg;
   }
   let ray = 1.0 - exp(air * -0.24);
-  c += mix(F.ray_dim.rgb, F.ray_lit.rgb, ray) * ray * mix(0.2, 0.3, bg) * select(1.0, 0.6, ZONE) * show * step(cut, 0.5);
+  c += mix(F.ray_dim.rgb, F.ray_lit.rgb, ray) * ray * mix(0.2, 0.3, bg) * select(1.0, 0.6 * near, ZONE) * show * step(cut, 0.5);
   c += textureSampleLevel(t_glow, glow_smp, at, 0.0).rgb * (1.0 - veil);
 
   // --- étalonnage : épaule douce, un peu de saturation, vignette, trame fine

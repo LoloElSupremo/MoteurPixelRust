@@ -176,6 +176,8 @@ impl Default for Sprite {
 pub struct Sprites {
     /// Comme pour [`Leaves`].
     pub tile: Option<f64>,
+    /// Faux pour un champ serré, qui se noierait dans sa propre ombre.
+    pub shadow: bool,
     sheet: TextureRef,
     glow: f32,
     data: Vec<f32>,
@@ -184,7 +186,7 @@ pub struct Sprites {
 impl Sprites {
     /// `glow` (0..1) fait briller les texels les plus clairs.
     pub fn new(sheet: TextureRef, glow: f32) -> Self {
-        Self { tile: None, sheet, glow, data: vec![], r: Rng::new(9) }
+        Self { tile: None, shadow: true, sheet, glow, data: vec![], r: Rng::new(9) }
     }
     pub fn add(&mut self, [x, y, z]: [f64; 3], id: usize, size: f64, o: Sprite) {
         let delay = match o.delay {
@@ -198,7 +200,7 @@ impl Sprites {
         let node = scene.group(parent, "sprites");
         if !self.data.is_empty() {
             let m = Material::new("pixel/sprites", shaders::SPRITES).double_sided().texture(&self.sheet).param(0, [self.glow, 0.0, 0.0, 0.0]);
-            sow(scene, node, m, &[3, 4, 4], self.data, true, self.tile);
+            sow(scene, node, m, &[3, 4, 4], self.data, self.shadow, self.tile);
         }
         node
     }
