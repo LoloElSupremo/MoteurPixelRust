@@ -218,3 +218,43 @@ pub fn ortho(half_w: f64, half_h: f64, near: f64, far: f64) -> DMat4 {
         DVec4::new(0.0, 0.0, -near / (far - near), 1.0),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn views() -> [View; 2] {
+        let style = cel::Style::default();
+        [None, Some(&style)].map(|s| {
+            let mut v = View::new();
+            v.look_at(s);
+            v.resize(1200, 800, 1.0);
+            v.rest(false);
+            v
+        })
+    }
+    /// Le rayon sous un point de l'écran doit retomber sur ce point.
+    #[test]
+    fn rays_match_the_picture() {
+        for v in views() {
+            let c = v.camera(3.0, true);
+            for (x, y) in [(0.0, 0.0), (0.4, -0.7), (-0.9, 0.3)] {
+                let (o, d, _) = v.ray(x, y, 3.0, true);
+                let p = (c.proj * c.view).project_point3(o + d * 40.0);
+                assert!((p.x - x).abs() < 1e-9 && (p.y - y).abs() < 1e-9, "{p} au lieu de {x} {y}");
+            }
+        }
+    }
+    #[test]
+    fn zoom_stays_within_limits_and_comes_back() {
+        for mut v in views() {
+            let rest = v.focus;
+            v.zoom_by(100.0, || DVec3::new(2.0, 0.0, 1.0));
+            (0..200).for_each(|_| v.steer(0.05, 10.0, false));
+            assert!((v.now.zoom - NEAR).abs() < 1e-3 && v.focus.distance(rest) > 0.5);
+            v.zoom_by(0.001, || unreachable!());
+            (0..200).for_each(|_| v.steer(0.05, 10.0, false));
+            assert!((v.now.zoom - FAR).abs() < 1e-3 && v.focus.distance(rest) < 1e-3);
+        }
+    }
+}

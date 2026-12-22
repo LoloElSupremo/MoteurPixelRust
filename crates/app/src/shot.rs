@@ -43,7 +43,7 @@ pub fn menu(dir: &str, size: &str) -> Result<(), String> {
 
 pub fn world(args: &[String]) -> Result<(), String> {
     let [world, dir, size, shots @ ..] = args else { return Err("il manque un monde, un dossier ou une taille".into()) };
-    let meta = WORLDS.iter().find(|w| w.id == world).ok_or_else(|| format!("monde inconnu : {world}"))?;
+    let meta = pixel_worlds::find(world).ok_or_else(|| format!("monde inconnu : {world}"))?;
     let (w, h) = parse(size)?;
     let time: f64 = std::env::var("T").ok().and_then(|t| t.parse().ok()).unwrap_or(10.0);
     std::fs::create_dir_all(dir).map_err(|e| format!("{dir} : {e}"))?;
@@ -55,7 +55,7 @@ pub fn world(args: &[String]) -> Result<(), String> {
     view.look_at(world.stage.drawn());
     view.resize(w, h, 1.0);
     // une image pendant l'intro : certaines choses s'arrêtent avec elle
-    world.update(Tick { time: 40.4, dt: 0.0, age: 5.9, bob: 0.0, yaw: 0.0, held: true });
+    world.update(Tick { time: 40.2, dt: 0.0, age: 5.9, bob: 0.0, yaw: 0.0, held: true });
     // `EVENT=n` : déclenche le grand événement n images avant la capture
     let event: Option<i32> = std::env::var("EVENT").ok().and_then(|n| n.parse().ok());
     if event.is_some() {

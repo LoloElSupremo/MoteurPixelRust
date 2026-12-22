@@ -11,3 +11,6 @@ glam.workspace = true
 bytemuck.workspace = true
 earcut.workspace = true
 log.workspace = true
+
+[lints]
+workspace = true

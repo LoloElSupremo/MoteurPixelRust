@@ -28,3 +28,7 @@ opt-level = 1
 opt-level = 3
 [profile.release]
 lto = "thin"
+
+# Certaines valeurs, comme 6.28 pour un tour, sont reprises telles quelles de l'original.
+[workspace.lints.clippy]
+approx_constant = "allow"
