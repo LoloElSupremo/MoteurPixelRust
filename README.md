@@ -60,6 +60,9 @@ Dans chaque monde, `layout.rs` dit où se trouve chaque chose. Textures, modèle
 déplacer la maison ou l'étang se fait là, en une ligne. Les couleurs du phare sont dans son `layout.rs`,
 celles du jardin dans `textures.rs` et en tête de `house.rs`, `cube.rs`, etc.
 
+La sorcière du jardin est dans `garden/witch.rs` : couleurs, taille (`SIZE`), bouts de sa promenade
+(`DOOR`, `GATE`) et durées sont en tête du fichier. Pour la voir de près : vue `witch`.
+
 ### Ajouter un monde
 
 1. Copier `crates/worlds/src/template` sous un nouveau nom (par exemple `desert`).
@@ -77,7 +80,7 @@ Pour un monde dessiné, partir plutôt de `lighthouse` : `Look::Drawn(style)` re
 
 ## Fidélité
 
-Mesurée en 960 × 800 sur 18 vues, avec le même pilote graphique (SwiftShader) que l'original dans Chromium.
+Mesurée avant l'ajout de la sorcière, qui n'existe pas dans l'original, en 960 × 800 sur 18 vues, avec le même pilote graphique (SwiftShader) que l'original dans Chromium.
 Un pixel compte comme identique si aucune de ses couleurs ne s'écarte de plus de 2 sur 255.
 
 | | Pixels identiques | Écart moyen |

@@ -8,6 +8,7 @@ mod layout;
 mod plants;
 mod textures;
 mod water;
+mod witch;
 
 use critters::Critters;
 use layout::*;
@@ -15,6 +16,7 @@ use pixel_engine::pixel::foliage::{grass, Grass, Leaves, Sprites, GRASS_TONE};
 use pixel_engine::pixel::Look as Materials;
 use pixel_engine::scene::NodeId;
 use pixel_engine::world::{Growth, Lamp, Life, Light, Look, Meta, Solid, Stage, Tick, World};
+use witch::Witch;
 
 pub const META: Meta = Meta {
     id: "garden",
@@ -30,12 +32,14 @@ pub const META: Meta = Meta {
         ("oak", [1.2, 0.45, 2.4, 3.0, 2.4, -2.6]),
         ("cherry", [-0.3, 0.45, 2.6, -3.6, 1.6, 1.8]),
         ("geode", [-1.2, 0.3, 3.0, -5.5, -2.2, 0.5]),
+        ("witch", [0.7, 0.45, 3.6, -0.6, 0.7, 2.1]),
         ("mine", [3.5, 0.3, 3.0, -1.0, -2.4, -5.5]),
     ],
     build,
 };
 
 struct Garden {
+    witch: Witch,
     cube: NodeId,
     water: NodeId,
     garden: NodeId,
@@ -72,6 +76,7 @@ fn build() -> World {
     let water = water::build(s, root);
     plants::planting(&mut leaves, &mut sprites);
     let critters = Critters::new(m, s, root);
+    let witch = Witch::new(m, s, root);
     let bare = |x: f64, z: f64| {
         pond_d(x, z) < 0.24 || path_d(x, z) < 0.12 || house_d(x, z) < 0.12 || bed_d(x, z) < 0.08 || (x - OAK.x).hypot(z - OAK.z) < 0.4 || (x - CHERRY.x).hypot(z - CHERRY.z) < 0.25
     };
@@ -95,7 +100,7 @@ fn build() -> World {
         Solid::Ball([OAK.x, 3.75, OAK.z], 1.6),
         Solid::Ball([CHERRY.x, 2.4, CHERRY.z], 0.95),
     ];
-    World { stage, life: Box::new(Garden { cube, water, garden, house, oak, cherry, swing, critters }) }
+    World { stage, life: Box::new(Garden { cube, water, garden, house, oak, cherry, swing, critters, witch }) }
 }
 
 impl Life for Garden {
@@ -110,6 +115,7 @@ impl Life for Garden {
     }
     fn update(&mut self, stage: &mut Stage, t: &Tick) {
         self.critters.update(&mut stage.scene, t);
+        self.witch.update(&mut stage.scene, t);
         stage.scene.turn(self.swing, (t.time * 1.5).sin() * 0.05, 0.0, (t.time * 1.25).sin() * 0.2);
     }
 }
