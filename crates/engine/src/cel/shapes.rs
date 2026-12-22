@@ -156,9 +156,17 @@ struct Part {
     ink: bool,
 }
 
+/// Surface et trait d'encre d'un modèle : sommets et triangles.
+pub struct Mould {
+    pub body: Option<(Stream, Vec<u32>)>,
+    pub hull: Option<(Stream, Vec<u32>)>,
+}
+
 #[derive(Default)]
 pub struct Builder {
     pub m: DMat4,
+    /// Borde la silhouette d'un liseré clair, par-dessus l'encre.
+    pub lined: bool,
     body: Vec<Part>,
     flame: Vec<Part>,
     halos: Vec<([f64; 4], Color)>,
@@ -248,14 +256,15 @@ impl Builder {
         self.add(&Geo::sphere_with(r, 20, 9, 0.0, PI * 2.0, 0.0, PI / 2.0), mat, color, Opts { p, ..o })
     }
     /// Flamme de hauteur `h`, avec la lumière autour.
-    pub fn fire(&mut self, color: &str, h: f64, p: [f64; 3], halo: f64) -> &mut Self {
+    pub fn fire(&mut self, color: impl Into<Color>, h: f64, p: [f64; 3], halo: f64) -> &mut Self {
+        let color = color.into();
         self.add(&lathe(&[[0.001, 0.0], [0.2, 0.1], [0.27, 0.3], [0.13, 0.68], [0.001, 1.0]], 12, 12, 0.0), "flame", color, Opts { p, s: [h; 3], ..o() });
         if halo > 0.0 {
             self.halo(color, h * 2.6 * halo, [p[0], p[1] + h * 0.4, p[2]]);
         }
         self
     }
-    pub fn halo(&mut self, color: &str, size: f64, p: [f64; 3]) -> &mut Self {
+    pub fn halo(&mut self, color: impl Into<Color>, size: f64, p: [f64; 3]) -> &mut Self {
         let at = self.m.transform_point3(p.into());
         self.halos.push(([at.x, at.y, at.z, size * self.m.determinant().cbrt()], color.into()));
         self
@@ -268,6 +277,11 @@ impl Builder {
         self.m = was;
     }
 
+    /// Le modèle à part, pour en planter des milliers d'exemplaires avec [`super::crop`].
+    pub fn mould(self) -> Mould {
+        let pack = |list: Vec<&Part>| (!list.is_empty()).then(|| join(list.into_iter()));
+        Mould { body: pack(self.body.iter().collect()), hull: pack(self.body.iter().filter(|p| p.ink).collect()) }
+    }
     pub fn build(self, look: &Look, scene: &mut Scene, parent: NodeId, name: &str, shadow: bool) -> NodeId {
         let node = scene.group(parent, name);
         for (list, material, cast_shadow) in [(&self.body, &look.body, shadow), (&self.flame, &look.flame, false)] {
@@ -280,7 +294,9 @@ impl Builder {
         if self.body.iter().any(|p| p.ink) {
             let (vertices, index) = join(self.body.iter().filter(|p| p.ink));
             let bounds = bounds(&vertices.data, vertices.stride(), 0.3);
-            scene.mesh(node, Mesh { material: look.outline.clone(), vertices, index, instances: None, cast_shadow: false, order: 0, bounds });
+            for material in [Some(&look.outline), self.lined.then_some(&look.rim)].into_iter().flatten() {
+                scene.mesh(node, Mesh { material: material.clone(), vertices: vertices.clone(), index: index.clone(), instances: None, cast_shadow: false, order: 0, bounds });
+            }
         }
         if !self.halos.is_empty() {
             let data = self.halos.iter().flat_map(|(a, c)| a.map(|v| v as f32).into_iter().chain(c.f32())).collect();

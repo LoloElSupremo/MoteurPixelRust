@@ -59,12 +59,20 @@ pub struct Leaves {
     ramps: Vec<[&'static str; 5]>,
     data: Vec<f32>,
     r: Rng,
+    /// Boules et feuilles seules, telles que demandées : le rendu dessiné les refait à sa façon.
+    pub masses: Vec<(DVec3, [f64; 3], Leaf)>,
+    pub singles: Vec<(DVec3, DVec3, Leaf)>,
+    /// Vrai pour ne retenir que les demandes.
+    pub noted: bool,
 }
 impl Leaves {
     pub fn new(ramps: &[[&'static str; 5]]) -> Self {
-        Self { tile: None, ramps: ramps.to_vec(), data: vec![], r: Rng::new(77) }
+        Self { tile: None, ramps: ramps.to_vec(), data: vec![], r: Rng::new(77), masses: vec![], singles: vec![], noted: false }
     }
     pub fn add(&mut self, p: DVec3, n: DVec3, o: Leaf) {
+        if self.noted {
+            return self.singles.push((p, n, o));
+        }
         let r = &mut self.r;
         let d = [o.ramp as f64, o.size * (0.82 + r.next() * 0.4), (r.next() * 4.0).floor(), (r.next() * 4.0).floor()];
         let e = [o.sway, o.delay + r.next() * 0.25, o.tone + (r.next() - 0.5) * 0.16, r.next()];
@@ -72,6 +80,9 @@ impl Leaves {
     }
     /// Feuilles réparties sur une boule aplatie. Rien sous la hauteur `floor`.
     pub fn blob(&mut self, c: [f64; 3], rad: [f64; 3], density: f64, floor: Option<f64>, o: Leaf) {
+        if self.noted {
+            return self.masses.push((c.into(), rad, o));
+        }
         let [rx, ry, rz] = rad;
         let area = (rx * rz + rx * ry + ry * rz) / 3.0;
         let count = round(density * area) as usize;
@@ -183,6 +194,14 @@ pub struct Sprites {
     data: Vec<f32>,
     r: Rng,
 }
+/// Un sprite tel qu'il a été planté.
+pub struct Planted {
+    pub at: [f64; 3],
+    pub id: usize,
+    pub size: f64,
+    pub sway: f64,
+    pub delay: f64,
+}
 impl Sprites {
     /// `glow` (0..1) fait briller les texels les plus clairs.
     pub fn new(sheet: TextureRef, glow: f32) -> Self {
@@ -195,6 +214,13 @@ impl Sprites {
         };
         let flip = if self.r.next() > 0.5 { 1.0 } else { 0.0 };
         self.data.extend([x, y, z, id as f64, size, o.sway, o.hang, delay, flip, o.along[0], o.along[1]].map(|v| v as f32));
+    }
+    /// Ce qui a été planté, pour qui veut le montrer autrement.
+    pub fn planted(&self) -> impl Iterator<Item = Planted> + '_ {
+        self.data.chunks_exact(11).map(|d| {
+            let v = |i: usize| d[i] as f64;
+            Planted { at: [v(0), v(1), v(2)], id: d[3] as usize, size: v(4), sway: v(5), delay: v(7) }
+        })
     }
     pub fn build(self, scene: &mut Scene, parent: NodeId) -> NodeId {
         let node = scene.group(parent, "sprites");

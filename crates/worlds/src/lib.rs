@@ -10,7 +10,7 @@ pub mod zone;
 use pixel_engine::world::Meta;
 
 /// Dans l'ordre du menu.
-pub const WORLDS: &[Meta] = &[lighthouse::META, garden::META, plains::META, desert::META];
+pub const WORLDS: &[Meta] = &[lighthouse::META, garden::META, plains::META, plains::ink::META, plains::ink::META_DARK, desert::META];
 
 /// Retrouve un monde, le modèle compris.
 pub fn find(id: &str) -> Option<&'static Meta> {
@@ -53,6 +53,14 @@ mod tests {
     #[test]
     fn plains_lives() {
         live("plains");
+    }
+    #[test]
+    fn inked_plains_live() {
+        live("plains-ink");
+    }
+    #[test]
+    fn withered_plains_live() {
+        live("plains-dark");
     }
     #[test]
     fn desert_lives() {

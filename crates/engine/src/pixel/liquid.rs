@@ -18,7 +18,8 @@ pub struct Fall<'a> {
     pub glow: f32,
 }
 
-pub fn fall(scene: &mut Scene, parent: NodeId, f: Fall) -> NodeId {
+/// La nappe qui passe le bord.
+pub fn fall_shape(f: &Fall) -> Geo {
     let mut g = Geo::plane(f.width, 1.0, 8, 24);
     for p in &mut g.pos {
         let (s, v) = (p[0] as f64, 0.5 - p[1] as f64);
@@ -27,6 +28,10 @@ pub fn fall(scene: &mut Scene, parent: NodeId, f: Fall) -> NodeId {
         *p = [(f.x + if v == 0.0 { 0.0 } else { out }) as f32, y as f32, (f.z - s * (1.0 + v * 0.25)) as f32];
     }
     g.compute_normals();
+    g
+}
+pub fn fall(scene: &mut Scene, parent: NodeId, f: Fall) -> NodeId {
+    let g = fall_shape(&f);
     let mut m = Material::new("pixel/fall", shaders::FALL).double_sided();
     for (i, c) in f.tones.into_iter().enumerate() {
         let [r, gr, b] = Color::from(c).f32();

@@ -1,6 +1,6 @@
 //! Accès à la carte graphique et petites fabriques.
 
-use super::{gpu_format, DEPTH};
+use super::{gpu_format, Kind, DEPTH};
 use crate::texture::Texture;
 use std::borrow::Cow;
 use wgpu::util::DeviceExt;
@@ -16,6 +16,8 @@ pub struct Gpu {
     material: Vec<wgpu::BindGroupLayout>,
     post_pixel: wgpu::BindGroupLayout,
     post_drawn: wgpu::BindGroupLayout,
+    post_misty: wgpu::BindGroupLayout,
+    air: wgpu::BindGroupLayout,
     nearest: wgpu::Sampler,
     nearest_repeat: wgpu::Sampler,
     pub linear: wgpu::Sampler,
@@ -31,6 +33,11 @@ fn uniform(binding: u32, dynamic: bool) -> wgpu::BindGroupLayoutEntry {
 }
 fn image(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::BindGroupLayoutEntry {
     let ty = wgpu::BindingType::Texture { sample_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false };
+    wgpu::BindGroupLayoutEntry { binding, visibility: BOTH, ty, count: None }
+}
+/// Profondeur à plusieurs relevés par pixel.
+fn deep(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    let ty = wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: true };
     wgpu::BindGroupLayoutEntry { binding, visibility: BOTH, ty, count: None }
 }
 fn sampler(binding: u32, ty: wgpu::SamplerBindingType) -> wgpu::BindGroupLayoutEntry {
@@ -67,6 +74,8 @@ impl Gpu {
             .collect();
         let post_pixel = layout("finition pixel", &[image(0, FLOAT), image(1, FLOAT), image(2, depth), image(3, FLOAT), sampler(4, FILTER)]);
         let post_drawn = layout("finition dessinée", &[image(0, FLOAT)]);
+        let post_misty = layout("finition brumeuse", &[image(0, FLOAT), image(1, FLOAT), deep(2), image(3, FLOAT), sampler(4, FILTER)]);
+        let air = layout("air", &[deep(0)]);
         let sampler = |filter: wgpu::FilterMode, address: wgpu::AddressMode, compare| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 address_mode_u: address,
@@ -80,7 +89,7 @@ impl Gpu {
         };
         use wgpu::{AddressMode::*, FilterMode::*};
         Ok(Self {
-            frame, object, material, post_pixel, post_drawn,
+            frame, object, material, post_pixel, post_drawn, post_misty, air,
             nearest: sampler(Nearest, ClampToEdge, None),
             nearest_repeat: sampler(Nearest, Repeat, None),
             linear: sampler(Linear, ClampToEdge, None),
@@ -98,7 +107,7 @@ impl Gpu {
     }
     pub(crate) fn target(&self, label: &str, width: u32, height: u32, format: wgpu::TextureFormat, sample_count: u32) -> wgpu::TextureView {
         let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        if sample_count == 1 {
+        if sample_count == 1 || format == DEPTH {
             usage |= wgpu::TextureUsages::TEXTURE_BINDING;
         }
         let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
@@ -168,14 +177,16 @@ impl Gpu {
         }
         self.bind(&self.material[textures.len()], list)
     }
-    /// Couleur seule, ou couleur, normales, profondeur et halo.
-    pub(crate) fn post_bind(&self, views: &[&wgpu::TextureView]) -> wgpu::BindGroup {
+    pub(crate) fn air_bind(&self, depth: &wgpu::TextureView) -> wgpu::BindGroup {
+        self.bind(&self.air, vec![wgpu::BindingResource::TextureView(depth)])
+    }
+    /// Couleur seule, ou couleur, normales (l'air, en dessin), profondeur et halo.
+    pub(crate) fn post_bind(&self, kind: Kind, views: &[&wgpu::TextureView]) -> wgpu::BindGroup {
         let mut list: Vec<_> = views.iter().map(|v| wgpu::BindingResource::TextureView(v)).collect();
-        if views.len() == 1 {
-            return self.bind(&self.post_drawn, list);
+        if kind != Kind::Drawn {
+            list.push(wgpu::BindingResource::Sampler(&self.linear));
         }
-        list.push(wgpu::BindingResource::Sampler(&self.linear));
-        self.bind(&self.post_pixel, list)
+        self.bind(self.post(kind), list)
     }
     fn pipeline_layout(&self, list: &[&wgpu::BindGroupLayout]) -> wgpu::PipelineLayout {
         let list: Vec<_> = list.iter().map(|l| Some(*l)).collect();
@@ -184,8 +195,18 @@ impl Gpu {
     pub(crate) fn scene_layout(&self, textures: usize) -> wgpu::PipelineLayout {
         self.pipeline_layout(&[&self.frame, &self.object, &self.material[textures]])
     }
-    pub(crate) fn post_layout(&self, pixel: bool) -> wgpu::PipelineLayout {
-        self.pipeline_layout(&[&self.frame, if pixel { &self.post_pixel } else { &self.post_drawn }])
+    fn post(&self, kind: Kind) -> &wgpu::BindGroupLayout {
+        match kind {
+            Kind::Pixel => &self.post_pixel,
+            Kind::Drawn => &self.post_drawn,
+            Kind::Misty => &self.post_misty,
+        }
+    }
+    pub(crate) fn post_layout(&self, kind: Kind) -> wgpu::PipelineLayout {
+        self.pipeline_layout(&[&self.frame, self.post(kind)])
+    }
+    pub(crate) fn air_layout(&self) -> wgpu::PipelineLayout {
+        self.pipeline_layout(&[&self.frame, &self.air])
     }
     /// Un réglage, puis des textures ou un échantillonneur.
     pub(crate) fn simple(&self, sampler_first: bool, textures: u32) -> (wgpu::BindGroupLayout, wgpu::PipelineLayout) {

@@ -63,6 +63,8 @@ pub fn style() -> Style {
     Style {
         size: S, wide: WIDE, below: 6.5, hover: 1.2, middle: 0.9, pitch: 0.46, ink: 0.034, ink_color: "#241a38", ramp: [0.14, 0.05, 0.78],
         tint: "#8a83b8", key: "#fff0d6", fill: "#4c4668", light: 0.14, paint: 0.26, rim: ("#ffd9a8", 0.5), glow: 1.25, sun: [-0.35, 0.72, 0.6],
-        beams: 0.5, pool: 1.4, soul: ["#9fe8ff", "#f2fdff"],
+        beams: 0.5, pool: 1.4, soul: ["#9fe8ff", "#f2fdff"], hatch: [0.0, 0.0],
+        line: ("#ffffff", 0.03),
+        air: None,
     }
 }

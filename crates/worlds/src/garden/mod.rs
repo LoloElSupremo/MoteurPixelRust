@@ -4,7 +4,7 @@ mod air;
 mod critters;
 mod cube;
 pub(crate) mod house;
-mod layout;
+pub(crate) mod layout;
 mod plants;
 pub(crate) mod textures;
 mod water;

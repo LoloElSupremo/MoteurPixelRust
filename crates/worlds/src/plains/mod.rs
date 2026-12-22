@@ -7,11 +7,13 @@
 mod air;
 mod flora;
 mod folk;
+pub mod ink;
 mod kit;
 mod layout;
 mod places;
 mod terrain;
 mod textures;
+mod truth;
 mod walk;
 
 use crate::garden::textures as garden;
@@ -24,7 +26,8 @@ use pixel_engine::pixel::builder::Builder;
 use pixel_engine::pixel::foliage::{grass, Grass, Leaves, Sprites, GRASS_TONE};
 use pixel_engine::pixel::Look as Materials;
 use pixel_engine::scene::NodeId;
-use pixel_engine::world::{Growth, Life, Light, Look, Meta, Solid, Stage, Tick, World};
+use ink::Mood;
+use pixel_engine::world::{Growth, Lamp, Life, Light, Look, Meta, Solid, Stage, Tick, World};
 
 const YAW: f64 = PI / 4.0;
 pub const META: Meta = Meta {
@@ -32,7 +35,11 @@ pub const META: Meta = Meta {
     name: "Windmill Plains",
     tint: "#c8e07a",
     drawn: false,
-    views: &[
+    views: VIEWS,
+    build: || build_as(None),
+};
+/// Ce qu'on vient voir : les mêmes lieux dans les trois versions.
+const VIEWS: &[(&str, [f64; 6])] = &[
         ("camp", [YAW, 0.56, 0.95, 18.2, 0.8, 16.6]),
         ("bridge", [YAW, 0.56, 1.1, 1.6, 0.6, 5.0]),
         ("crossroads", [YAW, 0.56, 1.1, 0.0, 0.6, 0.0]),
@@ -50,9 +57,7 @@ pub const META: Meta = Meta {
         ("arena", [YAW, 0.56, 0.85, -17.8, 3.4, -17.8]),
         ("portal", [YAW, 0.56, 1.3, -23.6, 4.4, -23.6]),
         ("map", [YAW, 0.62, 0.26, 0.0, 0.0, 0.0]),
-    ],
-    build,
-};
+];
 
 struct Plains {
     ground: Ground,
@@ -67,10 +72,12 @@ struct Plains {
     chests: Vec<(Chest, f64)>,
     waypoints: Vec<(Waypoint, f64)>,
     moving: places::Moving,
+    /// Lampes de la version dessinée, qui les fait trembler elle-même.
+    lamps: Vec<Lamp>,
 }
 
-fn build() -> World {
-    let mut stage = Stage::new(Look::Pixel(Light {
+fn pixel_look() -> Look {
+    Look::Pixel(Light {
         key: ("#ffd9a0", 4.1),
         rim: ("#ff8fa8", 0.55),
         fill: ("#aab4ff", 1.0),
@@ -79,14 +86,22 @@ fn build() -> World {
         sky_power: 1.4,
         rays: ["#ffc47c", "#ffefc8"],
         pool: [3.4, 2.7, 1.9],
-    }));
+    })
+}
+/// Bâtit la plaine : en pixel art, ou à l'encre selon l'humeur.
+fn build_as(mood: Option<Mood>) -> World {
+    let style = mood.map(ink::palette::style);
+    let mut stage = Stage::new(style.clone().map_or_else(pixel_look, Look::Drawn));
     stage.zone = Some(R);
     let (s, root) = (&mut stage.scene, stage.root);
     let m = &mut Materials::new();
+    m.redraw = mood.map(ink::palette::redraw);
+    let dead = mood == Some(Mood::Dark);
     let mut leaves = Leaves::new(&textures::ramps());
     let mut small = Sprites::new(garden::sprite_texture(), 0.0);
     let mut own = Sprites::new(textures::sprite_texture(), 0.0);
     let mut wheat = Sprites::new(textures::sprite_texture(), 0.12);
+    leaves.noted = mood.is_some();
     (wheat.tile, wheat.shadow) = (Some(flora::TILE), false);
     (leaves.tile, small.tile, own.tile) = (Some(flora::TILE), Some(flora::TILE), Some(flora::TILE));
 
@@ -94,10 +109,18 @@ fn build() -> World {
     let wild = flora::scatter();
     let mut shade = Field::new(|_, _| 0.0);
     wild.shade(&mut shade);
-    let painted = textures::ground_texture(&shade);
-    let slab = [terrain::slab(m, s, root, &mut leaves, &mut small), terrain::ground(s, root, &painted)];
-    let water = terrain::water(s, root);
-    let mut woods = wild.build(m, s, root, &mut leaves);
+    let painted = mood.is_none().then(|| textures::ground_texture(&shade));
+    let (slab, water) = match (mood, &painted) {
+        (Some(mood), _) => {
+            let plans = ink::ground::plans(&shade);
+            ([ink::ground::slab(m, s, root, mood), ink::ground::ground(m, s, root, &plans, mood)], ink::ground::water(m, s, root, &plans[0], mood))
+        }
+        (None, painted) => {
+            let painted = painted.as_ref().expect("sol peint");
+            ([terrain::slab(m, s, root, &mut leaves, &mut small), terrain::ground(s, root, painted)], terrain::water(s, root))
+        }
+    };
+    let mut woods = wild.build(m, s, root, &mut leaves, dead);
     flora::sow(&mut leaves, &mut small, &mut own, &mut wheat);
     let mut b = Builder::new();
     flora::lilies(&mut b, &mut small);
@@ -105,12 +128,15 @@ fn build() -> World {
 
     // --- les lieux et leurs habitants
     let mut kit = Kit::new(m, s, root);
+    kit.mood = mood;
     kit.blocks.extend(wild.blocks());
     let moving = places::build(&mut kit, &mut leaves, &mut small);
+    kit.lined(true);
     let folk = Folk::new(&mut kit);
+    // la sorcière en a un aussi
     let Kit { blocks, lamps, plumes, mut glints, mut grown, flames, flags, chests, waypoints, .. } = kit;
     grown.append(&mut woods);
-    let hero = Hero::new(m, s, root);
+    let hero = Hero::new(m, s, root, dead);
     // reflets sur l'eau et cristaux de la tranche
     glints.extend([
         air::Glints(26, "#fffbe0", [LAKE_MID[0], WATER_Y + 0.05, LAKE_MID[1]], [4.4, 0.0, 3.6]),
@@ -119,14 +145,28 @@ fn build() -> World {
         air::Glints(12, "#e6c8ff", [-6.5, -2.4, R - 0.3], [2.2, 0.7, 0.3]),
     ]);
 
-    grass(m, s, root, Grass { ground: painted, height: &height, bare: &flora::bare, tone: GRASS_TONE, size: 1.0, half: R, tile: Some(flora::TILE) });
-    leaves.build(m, s, root);
-    small.build(s, root);
-    own.build(s, root);
-    wheat.build(s, root);
-    stage.air = vec![air::build(s, root, &plumes, &glints)];
-    stage.lamps = lamps;
-    stage.lamps.extend(terrain::lamps());
+    let air = if let (Some(mood), Some(st)) = (mood, &style) {
+        ink::plants::woods(s, root, &wild.trees, &leaves, mood);
+        ink::plants::flowers(s, root, &small, [&own, &wheat], mood);
+        ink::plants::grass(s, root, mood);
+        ink::air::build(s, root, st, mood, &plumes, &glints)
+    } else {
+        let ground = painted.expect("sol peint");
+        grass(m, s, root, Grass { ground, height: &height, bare: &flora::bare, tone: GRASS_TONE, size: 1.0, half: R, tile: Some(flora::TILE) });
+        leaves.build(m, s, root);
+        small.build(s, root);
+        own.build(s, root);
+        wheat.build(s, root);
+        air::build(s, root, &plumes, &glints)
+    };
+    stage.air = vec![air];
+    let mut lamps = lamps;
+    lamps.extend(terrain::lamps());
+    if let Some(mood) = mood {
+        lamps = lamps.into_iter().map(|l| ink::palette::lamp(l, mood)).collect();
+    } else {
+        stage.lamps = std::mem::take(&mut lamps);
+    }
     stage.solids = vec![Solid::Cuboid([-R, -H, -R], [R, 0.12, R]), Solid::Ball([-22.0, -10.0, -22.0], 18.0)];
 
     let fresh = |v: Vec<Chest>| v.into_iter().map(|c| (c, 0.0)).collect();
@@ -142,6 +182,7 @@ fn build() -> World {
         chests: fresh(chests),
         waypoints: waypoints.into_iter().map(|w| (w, 0.0)).collect(),
         moving,
+        lamps,
     };
     World { stage, life: Box::new(life) }
 }
@@ -162,6 +203,16 @@ impl Life for Plains {
     fn update(&mut self, stage: &mut Stage, t: &Tick) {
         let s = &mut stage.scene;
         let time = t.time;
+        if !self.lamps.is_empty() {
+            // le rendu dessiné ne fait pas trembler les lampes : c'est ici
+            let on = smooth(2.0, 3.2, t.age);
+            stage.lamps.clear();
+            stage.lamps.extend(self.lamps.iter().enumerate().map(|(i, l)| {
+                let k = i as f64 * 1.7;
+                let fire = (time * 9.0 + k).sin() * 0.04 + (time * 14.3 + k * 2.0).sin() * 0.03;
+                Lamp { power: l.power * on * (1.0 + fire), ..*l }
+            }));
+        }
         self.hero.update(s, &self.ground, time, t.dt, t.age);
         let at = self.hero.walker.at;
         self.folk.update(s, &self.ground, at, time, t.dt);
@@ -218,7 +269,7 @@ mod tests {
     /// Tout ce qu'on voit de la carte se rejoint à pied depuis le départ.
     #[test]
     fn every_place_can_be_reached() {
-        let mut stage = build();
+        let mut stage = build_as(None);
         let life = &mut *stage.life;
         stage.stage.scene.at(stage.stage.root, 0.0, 0.0, 0.0);
         let places = SITES.iter().map(|s| [s.x, s.z]).chain(WAYPOINTS).chain([PORTAL, [-20.6, 16.0], cliff(DUNGEON, 2.0)]);

@@ -42,8 +42,37 @@ pub fn rot(r: [f64; 3]) -> Opts {
 /// Position, normale, UV, couleur, joint.
 const LAYOUT: [u32; 5] = [3, 3, 2, 3, 2];
 
+/// Une forme, telle qu'elle a été demandée : chaque rendu la modèle à sa façon.
+#[derive(Clone)]
+pub(crate) enum Shape {
+    Any(Geo),
+    Cuboid([f64; 3]),
+    /// Rayons bas et haut, hauteur.
+    Cyl([f64; 3]),
+    Ball(f64),
+    Rock(f64),
+    Limb([[f64; 3]; 2], [f64; 2]),
+}
+pub(crate) struct Step {
+    pub shape: Shape,
+    pub mat: &'static str,
+    pub color: Color,
+    pub o: Opts,
+    pub m: DMat4,
+}
+/// Ce que seul le rendu dessiné sait montrer.
+pub(crate) struct Light {
+    pub color: Color,
+    pub size: f64,
+    pub p: [f64; 3],
+    pub m: DMat4,
+    /// Une flamme, et pas seulement une lueur.
+    pub flame: bool,
+}
+
 pub struct Builder {
-    parts: Vec<(&'static str, Vec<f32>)>,
+    pub(crate) steps: Vec<Step>,
+    pub(crate) lights: Vec<Light>,
     /// Repère dans lequel tombent les formes suivantes.
     pub m: DMat4,
 }
@@ -55,63 +84,58 @@ impl Default for Builder {
 
 impl Builder {
     pub fn new() -> Self {
-        Self { parts: vec![], m: DMat4::IDENTITY }
+        Self { steps: vec![], lights: vec![], m: DMat4::IDENTITY }
     }
 
-    /// Ajoute une forme. Matières : `flat`, `plaster`, `wood`, `bark`, `stone`, `tile`, `glow`.
-    pub fn add(&mut self, geo: &Geo, mat: &'static str, color: impl Into<Color>, o: Opts) -> &mut Self {
-        let mut g = geo.non_indexed();
-        if !o.keep_uv {
-            box_uv(&mut g, o.s, o.turn, o.p);
-        }
-        let edge: Vec<[f32; 2]> = g.pos.iter().map(|p| if mat == "tile" { [(p[0] as f64 + o.width / 2.0) as f32, o.width as f32] } else { [0.0; 2] }).collect();
-        g.transform(&DMat4::from_scale_rotation_translation(o.s.into(), o.q.unwrap_or_else(|| euler(o.r)), o.p.into()));
-        g.transform(&self.m);
-        let mut c: Color = color.into();
+    fn step(&mut self, shape: Shape, mat: &'static str, color: impl Into<Color>, o: Opts) -> &mut Self {
+        let mut color: Color = color.into();
         if o.k != 1.0 {
-            c = c.times(o.k);
+            color = color.times(o.k);
         }
-        let c = c.f32();
-        let i = self.parts.iter().position(|p| p.0 == mat).unwrap_or_else(|| {
-            self.parts.push((mat, vec![]));
-            self.parts.len() - 1
-        });
-        let out = &mut self.parts[i].1;
-        for i in 0..g.count() {
-            out.extend(g.pos[i]);
-            out.extend(g.nrm[i]);
-            out.extend(g.uv[i]);
-            out.extend(c);
-            out.extend(edge[i]);
-        }
+        self.steps.push(Step { shape, mat, color, o, m: self.m });
         self
     }
-    pub fn cuboid(&mut self, mat: &'static str, color: impl Into<Color>, [w, h, d]: [f64; 3], p: [f64; 3], o: Opts) -> &mut Self {
-        self.add(&Geo::cuboid(w, h, d), mat, color, Opts { p, width: w, ..o })
+    /// Ajoute une forme. Matières : `flat`, `plaster`, `wood`, `bark`, `stone`, `tile`, `glow`.
+    pub fn add(&mut self, geo: &Geo, mat: &'static str, color: impl Into<Color>, o: Opts) -> &mut Self {
+        self.step(Shape::Any(geo.clone()), mat, color, o)
+    }
+    pub fn cuboid(&mut self, mat: &'static str, color: impl Into<Color>, s: [f64; 3], p: [f64; 3], o: Opts) -> &mut Self {
+        self.step(Shape::Cuboid(s), mat, color, Opts { p, width: s[0], ..o })
     }
     /// Cylindre droit : rayons bas et haut.
-    pub fn cyl(&mut self, mat: &'static str, color: impl Into<Color>, [r0, r1, h]: [f64; 3], p: [f64; 3], o: Opts) -> &mut Self {
-        self.add(&Geo::cylinder(r1, r0, h, if o.seg > 0 { o.seg } else { 8 }), mat, color, Opts { p, ..o })
+    pub fn cyl(&mut self, mat: &'static str, color: impl Into<Color>, s: [f64; 3], p: [f64; 3], o: Opts) -> &mut Self {
+        self.step(Shape::Cyl(s), mat, color, Opts { p, ..o })
     }
     pub fn ball(&mut self, mat: &'static str, color: impl Into<Color>, r: f64, p: [f64; 3], o: Opts) -> &mut Self {
-        self.add(&Geo::icosahedron(r, o.detail), mat, color, Opts { p, ..o })
+        self.step(Shape::Ball(r), mat, color, Opts { p, ..o })
     }
     pub fn rock(&mut self, mat: &'static str, color: impl Into<Color>, r: f64, p: [f64; 3], o: Opts) -> &mut Self {
-        self.add(&Geo::dodecahedron(r), mat, color, Opts { p, ..o })
+        self.step(Shape::Rock(r), mat, color, Opts { p, ..o })
     }
     /// Branche : cylindre effilé entre deux points.
-    pub fn limb(&mut self, mat: &'static str, color: impl Into<Color>, a: [f64; 3], b: [f64; 3], [r0, r1]: [f64; 2], o: Opts) -> &mut Self {
-        let (a, b) = (DVec3::from(a), DVec3::from(b));
-        let d = b - a;
-        let len = d.length();
-        let geo = Geo::cylinder(r1, r0, len * 1.04, if o.seg > 0 { o.seg } else { 7 });
-        self.add(&geo, mat, color, Opts { p: ((a + b) * 0.5).into(), q: Some(between(DVec3::Y, d / len)), ..o })
+    pub fn limb(&mut self, mat: &'static str, color: impl Into<Color>, a: [f64; 3], b: [f64; 3], r: [f64; 2], o: Opts) -> &mut Self {
+        let (from, to) = (DVec3::from(a), DVec3::from(b));
+        let p = ((from + to) * 0.5).into();
+        self.step(Shape::Limb([a, b], r), mat, color, Opts { p, q: Some(between(DVec3::Y, (to - from).normalize())), ..o })
+    }
+    /// Lueur autour d'une lampe, visible dans le rendu dessiné.
+    pub fn halo(&mut self, color: impl Into<Color>, size: f64, p: [f64; 3]) -> &mut Self {
+        self.lights.push(Light { color: color.into(), size, p, m: self.m, flame: false });
+        self
+    }
+    /// Flamme qui vacille, visible dans le rendu dessiné.
+    pub fn fire(&mut self, color: impl Into<Color>, size: f64, p: [f64; 3]) -> &mut Self {
+        self.lights.push(Light { color: color.into(), size, p, m: self.m, flame: true });
+        self
     }
 
     /// Crée le groupe sous `parent`, avec un maillage par matière.
     pub fn build(self, look: &mut Look, scene: &mut Scene, parent: NodeId, name: &str) -> NodeId {
+        if let Some(r) = &look.redraw {
+            return r.model(self).build(&r.look, scene, parent, name, true);
+        }
         let node = scene.group(parent, name);
-        for (mat, data) in self.parts {
+        for (mat, data) in self.bake() {
             let bounds = crate::scene::bounds(&data, LAYOUT.iter().sum::<u32>() as usize, 0.05);
             scene.mesh(
                 node,
@@ -120,13 +144,49 @@ impl Builder {
                     vertices: Stream { layout: LAYOUT.to_vec(), data },
                     index: vec![],
                     instances: None,
-                    cast_shadow: mat != "glow",
+                    cast_shadow: !matches!(mat, "glow" | "crystal"),
                     order: 0,
                     bounds,
                 },
             );
         }
         node
+    }
+    /// Fond les formes en une liste de sommets par matière.
+    fn bake(self) -> Vec<(&'static str, Vec<f32>)> {
+        let mut parts: Vec<(&'static str, Vec<f32>)> = vec![];
+        for Step { shape, mat, color, o, m } in self.steps {
+            let sides = |usual| if o.seg > 0 { o.seg } else { usual };
+            let mut g = match shape {
+                Shape::Any(g) => g,
+                Shape::Cuboid([w, h, d]) => Geo::cuboid(w, h, d),
+                Shape::Cyl([r0, r1, h]) => Geo::cylinder(r1, r0, h, sides(8)),
+                Shape::Ball(r) => Geo::icosahedron(r, o.detail),
+                Shape::Rock(r) => Geo::dodecahedron(r),
+                Shape::Limb([a, b], [r0, r1]) => Geo::cylinder(r1, r0, DVec3::from(a).distance(b.into()) * 1.04, sides(7)),
+            }
+            .non_indexed();
+            if !o.keep_uv {
+                box_uv(&mut g, o.s, o.turn, o.p);
+            }
+            let edge: Vec<[f32; 2]> = g.pos.iter().map(|p| if mat == "tile" { [(p[0] as f64 + o.width / 2.0) as f32, o.width as f32] } else { [0.0; 2] }).collect();
+            g.transform(&DMat4::from_scale_rotation_translation(o.s.into(), o.q.unwrap_or_else(|| euler(o.r)), o.p.into()));
+            g.transform(&m);
+            let c = color.f32();
+            let i = parts.iter().position(|p| p.0 == mat).unwrap_or_else(|| {
+                parts.push((mat, vec![]));
+                parts.len() - 1
+            });
+            let out = &mut parts[i].1;
+            for i in 0..g.count() {
+                out.extend(g.pos[i]);
+                out.extend(g.nrm[i]);
+                out.extend(g.uv[i]);
+                out.extend(c);
+                out.extend(edge[i]);
+            }
+        }
+        parts
     }
 }
 
@@ -146,7 +206,7 @@ fn box_uv(g: &mut Geo, s: [f64; 3], turn: bool, o: [f64; 3]) {
 
 pub(super) fn solid_material(mat: &'static str, texture: impl FnOnce(&'static str) -> crate::texture::TextureRef) -> Arc<Material> {
     Arc::new(match mat {
-        "glow" => Material::new("pixel/glow", shaders::GLOW).double_sided(),
+        "glow" | "crystal" => Material::new("pixel/glow", shaders::GLOW).double_sided(),
         "tile" => Material::new("pixel/solid", shaders::SOLID).texture(&texture("flat")).param(0, [0.55, 1.0, 0.0, 0.0]),
         "bark" => Material::new("pixel/solid", shaders::SOLID).texture(&texture("bark")).param(0, [0.6, 0.0, 0.0, 0.0]),
         _ => Material::new("pixel/solid", shaders::SOLID).texture(&texture(mat)).param(0, [1.0, 0.0, 0.0, 0.0]),
@@ -157,6 +217,7 @@ pub fn lantern(b: &mut Builder, [x, y, z]: [f64; 3], k: f64) {
     b.cuboid("glow", glow_color("#ffb04a", 2.6), [0.13 * k, 0.17 * k, 0.13 * k], [x, y, z], o());
     b.cuboid("flat", "#46364a", [0.2 * k, 0.04 * k, 0.2 * k], [x, y - 0.1 * k, z], o());
     b.add(&Geo::cone(0.16 * k, 0.12 * k, 4), "flat", "#46364a", Opts { p: [x, y + 0.14 * k, z], r: [0.0, PI / 4.0, 0.0], ..o() });
+    b.halo("#ffb04a", 1.1 * k, [x, y, z]);
 }
 
 /// Bouquet de prismes lumineux, chaque facette ayant son ton.
@@ -180,7 +241,7 @@ pub fn crystals(b: &mut Builder, at: [f64; 3], dir: [f64; 3], pal: [&str; 3], n:
             }
             for (k, list) in by.iter().enumerate() {
                 if !list.is_empty() {
-                    b.add(&Geo::triangles(list), "glow", glow_color(pal[k], [0.75, 1.0, 1.35][k]), Opts { p: (base + v * off).into(), q: Some(q), ..o() });
+                    b.add(&Geo::triangles(list), "crystal", glow_color(pal[k], [0.75, 1.0, 1.35][k]), Opts { p: (base + v * off).into(), q: Some(q), ..o() });
                 }
             }
         }

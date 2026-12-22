@@ -1,7 +1,9 @@
 //! L'atelier des lieux : pose un objet sur le sol et retient ce qui l'accompagne.
 
 use super::air::{Glints, Plume};
+use super::ink::Mood;
 use super::layout::*;
+use super::truth;
 use super::walk::{floor, Block};
 use pixel_engine::color::glow_color;
 use pixel_engine::geometry::Geo;
@@ -48,6 +50,8 @@ pub struct Kit<'a> {
     pub flags: Vec<(NodeId, f64)>,
     pub chests: Vec<Chest>,
     pub waypoints: Vec<Waypoint>,
+    /// Humeur de la version dessinée ; `None` en pixel art.
+    pub mood: Option<Mood>,
 }
 
 /// Tourne vers +x quand `yaw` vaut un quart de tour, vers +z quand il est nul.
@@ -66,7 +70,22 @@ pub fn sized(s: [f64; 3]) -> Opts {
 
 impl<'a> Kit<'a> {
     pub fn new(look: &'a mut Look, scene: &'a mut Scene, root: NodeId) -> Self {
-        Self { look, scene, root, r: Rng::new(8), blocks: vec![], lamps: vec![], plumes: vec![], glints: vec![], grown: vec![], flames: vec![], flags: vec![], chests: vec![], waypoints: vec![] }
+        Self { look, scene, root, r: Rng::new(8), blocks: vec![], lamps: vec![], plumes: vec![], glints: vec![], grown: vec![], flames: vec![], flags: vec![], chests: vec![], waypoints: vec![], mood: None }
+    }
+    /// La plaine morte : ce qui vivait est usé, déchiré ou parti.
+    pub fn dead(&self) -> bool {
+        self.mood == Some(Mood::Dark)
+    }
+    /// La plaine claire, qui cache cinq indices de ce que l'autre avoue.
+    pub fn hints(&self) -> bool {
+        self.mood == Some(Mood::Bright)
+    }
+    /// Sur la plaine morte, un liseré clair détache de la nuit ce qui compte pour le joueur.
+    pub fn lined(&mut self, on: bool) {
+        let on = on && self.dead();
+        if let Some(r) = &mut self.look.redraw {
+            r.lined = on;
+        }
     }
     /// Pose au sol ce qui a été bâti autour de l'origine.
     pub fn put(&mut self, name: &str, [x, z]: [f64; 2], b: Builder) -> NodeId {
@@ -100,6 +119,11 @@ impl<'a> Kit<'a> {
     /// Flammes à la hauteur `y` d'un objet, avec leur lumière.
     pub fn flame(&mut self, node: NodeId, [x, y, z]: [f64; 3], k: f64, tones: [&'static str; 3]) {
         let mut b = Builder::new();
+        if self.mood.is_some() {
+            b.fire(tones[0], 0.8 * k, [0.0, -0.05, 0.0]).fire(tones[1], 0.5 * k, [0.12 * k, -0.03, 0.12 * k]);
+            let f = self.part(node, "flammes", [x, y, z], b);
+            return self.flames.push(f);
+        }
         for (i, (c, power)) in tones.into_iter().zip([1.7, 2.2, 2.8]).enumerate() {
             let q = k * (1.0 - i as f64 * 0.27);
             b.add(&Geo::cone(0.24 * q, 0.7 * q, 6), "glow", glow_color(c, power), Opts { p: [0.0, 0.3 * q, 0.02 * i as f64], ..o() });
@@ -119,7 +143,11 @@ impl<'a> Kit<'a> {
             let turn = self.r.turn3();
             b.rock("stone", STONE[i % 4], 0.13 * k, [a.cos() * 0.42 * k, 0.05, a.sin() * 0.42 * k], rot(turn));
         }
-        for i in 0..5 {
+        if self.dead() {
+            b = Builder::new();
+            truth::hearth(&mut b, k);
+        }
+        for i in 0..if self.dead() { 0 } else { 5 } {
             let a = i as f64 / 5.0 * PI * 2.0 + 0.3;
             b.limb("bark", "#6e4636", [a.cos() * 0.36 * k, 0.03, a.sin() * 0.36 * k], [0.0, 0.34 * k, 0.0], [0.055 * k, 0.05 * k], seg(6));
         }
@@ -140,6 +168,9 @@ impl<'a> Kit<'a> {
         b.cyl("stone", STONE[0], [0.12, 0.1, h], [0.0, h / 2.0, 0.0], seg(8));
         b.cyl("flat", IRON, [0.12, 0.3, 0.24], [0.0, h + 0.06, 0.0], seg(8));
         b.cyl("glow", glow_color(tones[0], 1.4), [0.22, 0.24, 0.04], [0.0, h + 0.17, 0.0], seg(8));
+        if self.dead() {
+            truth::brazier(&mut b, h);
+        }
         let node = self.put("brasero", [x, z], b);
         self.flame(node, [0.0, h + 0.14, 0.0], 0.85, tones);
         self.lamp(light, 5.0, 4.6, [x, h + 0.7, z]);
@@ -154,6 +185,11 @@ impl<'a> Kit<'a> {
         b.limb("wood", WOOD_D, [0.0, 1.32, 0.03], [0.0, 1.62, 0.32], [0.035, 0.035], seg(4));
         b.rock("stone", STONE[1], 0.17, [0.0, 0.02, 0.0], o());
         lantern(&mut b, [0.0, 1.36, 0.45], 1.2);
+        if self.dead() {
+            b = Builder::new();
+            b.m = spin(0.0, 0.0, 0.0, yaw);
+            truth::lamp_post(&mut b);
+        }
         self.put("lanterne", [x, z], b);
         self.lamp("#ffb45a", 3.6, 3.8, [x + yaw.sin() * 0.45, 1.35, z + yaw.cos() * 0.45]);
         self.round(x, z, 0.1);
@@ -177,7 +213,11 @@ impl<'a> Kit<'a> {
                 let i = i as f64;
                 let h = 0.72 + self.r.next() * 0.1;
                 let lean = (self.r.next() - 0.5) * 0.12;
-                b.cuboid("wood", c[0], [0.12, h, 0.12], p(i, h / 2.0 - 0.06), Opts { r: [lean, (bx - ax).atan2(bz - az), lean], ..upright() });
+                if self.dead() {
+                    truth::picket(&mut b, p(i, h / 2.0 - 0.06), h, lean, i as usize + (ax * 3.0).abs() as usize);
+                } else {
+                    b.cuboid("wood", c[0], [0.12, h, 0.12], p(i, h / 2.0 - 0.06), Opts { r: [lean, (bx - ax).atan2(bz - az), lean], ..upright() });
+                }
                 if i < n {
                     for y in [0.24, 0.5] {
                         b.limb("wood", c[1], p(i, y + (self.r.next() - 0.5) * 0.05), p(i + 1.0, y), [0.045, 0.04], seg(4));
@@ -193,6 +233,7 @@ impl<'a> Kit<'a> {
     }
 
     pub fn chest(&mut self, at: [f64; 2], yaw: f64) {
+        self.lined(true);
         let mut b = Builder::new();
         b.m = spin(0.0, 0.0, 0.0, yaw);
         b.cuboid("wood", "#a4553a", [0.74, 0.36, 0.48], [0.0, 0.18, 0.0], o());
@@ -200,6 +241,9 @@ impl<'a> Kit<'a> {
             b.cuboid("flat", GOLD, [0.09, 0.38, 0.51], [x, 0.18, 0.0], o());
         }
         b.cuboid("flat", "#e0a53c", [0.78, 0.07, 0.52], [0.0, 0.03, 0.0], o());
+        if self.dead() {
+            truth::maw(&mut b);
+        }
         let node = self.put("coffre", at, b);
         // l'or brille quand le couvercle se lève
         let mut b = Builder::new();
@@ -207,6 +251,11 @@ impl<'a> Kit<'a> {
         b.cuboid("glow", glow_color("#ffd45a", 1.7), [0.62, 0.06, 0.36], [0.0, 0.0, 0.0], o());
         for i in 0..7 {
             b.ball("glow", glow_color(["#ffd45a", "#fff0a8"][i % 2], 1.9), 0.07, [(i as f64 - 3.0) * 0.085, 0.05, (i as f64 * 2.4).sin() * 0.1], o());
+        }
+        if self.dead() {
+            b = Builder::new();
+            b.m = spin(0.0, 0.0, 0.0, yaw);
+            truth::maw_gold(&mut b);
         }
         let gold = self.part(node, "or", [0.0, 0.36, 0.0], b);
         let mut b = Builder::new();
@@ -216,13 +265,18 @@ impl<'a> Kit<'a> {
         for x in [-0.3, 0.3] {
             b.add(&Geo::cylinder_with(0.27, 0.27, 0.09, 8, 1, false, 0.0, PI), "flat", GOLD, Opts { p: [x, 0.0, 0.24], ..turn.clone() });
         }
-        b.cuboid("flat", "#fff0a8", [0.13, 0.17, 0.06], [0.0, -0.02, 0.51], o());
+        if self.dead() {
+            truth::maw_lid(&mut b);
+        } else {
+            b.cuboid("flat", "#fff0a8", [0.13, 0.17, 0.06], [0.0, -0.02, 0.51], o());
+        }
         let hinge = self.scene.group(node, "charnière");
         self.scene.at(hinge, -0.24 * yaw.sin(), 0.36, -0.24 * yaw.cos()).turn(hinge, 0.0, yaw, 0.0);
         let lid = self.part(hinge, "couvercle", [0.0; 3], b);
         self.glint(4, "#ffe79a", [at[0], 0.6, at[1]], [0.4, 0.3, 0.3]);
         self.round(at[0], at[1], 0.38);
         self.chests.push(Chest { at, lid, gold });
+        self.lined(false);
     }
 
     pub fn waypoint(&mut self, at: [f64; 2]) {
@@ -234,6 +288,9 @@ impl<'a> Kit<'a> {
             let (x, z) = (a.cos() * 0.86, a.sin() * 0.86);
             b.cyl("stone", STONE[0], [0.13, 0.09, 0.62], [x, 0.36, z], seg(5));
             b.cuboid("glow", glow_color("#4fe0f0", 1.6), [0.07, 0.16, 0.07], [x * 0.93, 0.48, z * 0.93], rot([0.0, -a, 0.0]));
+        }
+        if self.dead() {
+            truth::waypoint(&mut b);
         }
         let node = self.put("borne", at, b);
         let mut b = Builder::new();
@@ -265,6 +322,10 @@ impl<'a> Kit<'a> {
             let tall = 0.62 - i as f64 * 0.09;
             b.cuboid("flat", c[(i / 2) % 2], [0.2, tall, 0.035], [x, 0.0, (i as f64 * 1.3).sin() * 0.05], o());
         }
+        if self.dead() {
+            b = Builder::new();
+            truth::flag(&mut b);
+        }
         let flag = self.part(node, "étoffe", [0.0, h - 0.4, 0.0], b);
         self.flags.push((flag, 0.72));
         self.round(at[0], at[1], 0.1);
@@ -283,7 +344,35 @@ impl<'a> Kit<'a> {
         for y in [0.14, 0.42] {
             b.cyl("flat", "#5a5468", [0.24, 0.24, 0.05], [-0.36, y, 0.42], seg(10));
         }
+        if self.dead() {
+            truth::crates(&mut b);
+        }
         self.put("caisses", [x, z], b);
         self.round(x + 0.1, z + 0.12, 0.58);
     }
+}
+
+/// Un crâne, tourné de `yaw`.
+pub fn skull(b: &mut Builder, [x, y, z]: [f64; 3], yaw: f64, k: f64) {
+    let was = b.m;
+    b.m *= spin(x, y, z, yaw) * DMat4::from_scale(DVec3::splat(k));
+    b.ball("flat", "#f0e4cc", 0.15, [0.0, 0.03, 0.0], sized([0.92, 0.9, 1.05]));
+    b.cuboid("flat", "#d9c9b0", [0.15, 0.1, 0.12], [0.0, -0.1, 0.07], o());
+    for s in SIDES {
+        b.ball("flat", "#2c1f35", 0.045, [s * 0.06, 0.02, 0.125], o());
+    }
+    b.m = was;
+}
+/// Un corbeau perché.
+pub fn crow(b: &mut Builder, [x, y, z]: [f64; 3], yaw: f64) {
+    let was = b.m;
+    b.m *= spin(x, y, z, yaw);
+    b.ball("flat", "#15121c", 0.12, [0.0, 0.12, 0.0], Opts { r: [-0.5, 0.0, 0.0], ..sized([0.75, 0.8, 1.5]) });
+    b.ball("flat", "#15121c", 0.08, [0.0, 0.25, 0.12], o());
+    b.add(&Geo::cone(0.03, 0.13, 5), "flat", IRON, Opts { p: [0.0, 0.24, 0.23], ..rot([PI / 2.0, 0.0, 0.0]) });
+    b.cuboid("flat", "#15121c", [0.08, 0.03, 0.2], [0.0, 0.03, -0.2], rot([-0.5, 0.0, 0.0]));
+    for s in SIDES {
+        b.cuboid("glow", glow_color("#ff3a2a", 1.5), [0.02, 0.025, 0.025], [s * 0.065, 0.27, 0.15], o());
+    }
+    b.m = was;
 }

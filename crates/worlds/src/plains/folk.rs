@@ -1,7 +1,8 @@
 //! Ceux qui vivent dans la zone : héros, villageois, moutons, slimes, gobelins, oiseaux et golem.
 
-use super::kit::{sized, upright, Kit, GOLD, IRON, SIDES, STONE, WOOD, WOOD_L};
+use super::kit::{skull, sized, upright, Kit, GOLD, IRON, SIDES, STONE, WOOD, WOOD_L};
 use super::layout::*;
+use super::truth;
 use super::walk::floor;
 use crate::garden::witch::{Figure, Pose};
 use crate::zone::{turn, Ground, Walker};
@@ -12,17 +13,23 @@ use pixel_engine::pixel::builder::{o, rot, seg, Builder, Opts};
 use pixel_engine::pixel::Look;
 use pixel_engine::scene::{NodeId, Scene};
 
+/// Proportions d'adulte de la plaine morte : corps élancé, tête plus petite.
+const GRIM: DVec3 = DVec3::new(1.0, 1.28, 1.0);
+const GRIM_HEAD: DVec3 = DVec3::new(0.8, 0.68, 0.8);
+
 // ------------------------------------------------------------------ héros
 
 /// La sorcière du jardin, partie à l'aventure.
 pub struct Hero {
     fig: Figure,
     marker: NodeId,
+    /// Carrure : la version sombre est plus grande et plus mince.
+    frame: DVec3,
     pub walker: Walker,
 }
 
 impl Hero {
-    pub fn new(look: &mut Look, scene: &mut Scene, root: NodeId) -> Self {
+    pub fn new(look: &mut Look, scene: &mut Scene, root: NodeId, grim: bool) -> Self {
         let fig = Figure::new(look, scene, root);
         let mut b = Builder::new();
         for i in 0..4 {
@@ -31,7 +38,17 @@ impl Hero {
         }
         let marker = b.build(look, scene, root, "repère");
         scene[marker].visible = false;
-        Self { fig, marker, walker: Walker::new(START, floor(START[0], START[1]), -2.0) }
+        if grim {
+            scene[fig.head].scale = GRIM_HEAD;
+            let mut b = Builder::new();
+            truth::mask(&mut b);
+            b.build(look, scene, fig.head, "masque");
+            let mut b = Builder::new();
+            truth::clinging(&mut b);
+            b.build(look, scene, fig.cloak, "mains");
+        }
+        let frame = if grim { GRIM } else { DVec3::ONE };
+        Self { fig, marker, frame, walker: Walker::new(START, floor(START[0], START[1]), -2.0) }
     }
     pub fn update(&mut self, s: &mut Scene, ground: &Ground, time: f64, dt: f64, age: f64) {
         self.walker.update(ground, dt);
@@ -39,7 +56,7 @@ impl Hero {
         let (node, p) = (self.fig.root, w.feet());
         s[node].visible = age > 2.6;
         s.at(node, p.x, p.y + 0.03, p.z).turn(node, 0.0, w.yaw, 0.0);
-        s[node].scale = DVec3::splat(clamp((age - 2.6) / 0.5, 0.001, 1.0));
+        s[node].scale = self.frame * clamp((age - 2.6) / 0.5, 0.001, 1.0);
         self.fig.pose(s, &Pose { time, step: w.step, walk: w.walk, ..Default::default() });
 
         // le repère se referme là où l'on a cliqué
@@ -141,13 +158,26 @@ fn slime(k: &mut Kit, home: [f64; 2], reach: f64, size: f64, [dark, base, light]
     let mut b = Builder::new();
     b.ball("flat", base, 0.42, [0.0, 0.29, 0.0], Opts { detail: 2, ..sized([1.0, 0.78, 1.0]) });
     b.cyl("flat", dark, [0.44, 0.4, 0.1], [0.0, 0.05, 0.0], seg(12));
-    b.ball("glow", glow_color(light, 1.15), 0.12, [-0.16, 0.5, 0.17], sized([1.0, 0.6, 1.0]));
+    // un reflet mouillé ; sur la plaine morte, il ne brille plus
+    b.ball(if k.dead() { "flat" } else { "glow" }, glow_color(light, 1.15), 0.12, [-0.16, 0.5, 0.17], sized([1.0, 0.6, 1.0]));
     b.ball("flat", light, 0.16, [0.06, 0.55, -0.02], sized([1.2, 0.5, 1.2]));
     for s in SIDES {
+        if k.dead() {
+            // plus rien de mignon : deux braises au fond d'une masse noire
+            b.cuboid("glow", glow_color("#ff5a2a", 1.5), [0.12, 0.05, 0.05], [s * 0.14, 0.34, 0.4], rot([0.0, 0.0, s * 0.45]));
+            continue;
+        }
         b.cuboid("flat", "#2c1f35", [0.075, 0.14, 0.05], [s * 0.14, 0.32, 0.4], o());
         b.cuboid("flat", "#ffffff", [0.03, 0.045, 0.03], [s * 0.14 - 0.015, 0.36, 0.42], o());
     }
     b.cuboid("flat", "#2c1f35", [0.1, 0.035, 0.05], [0.0, 0.21, 0.405], o());
+    if k.dead() {
+        // les os de ce qu'il a avalé
+        skull(&mut b, [0.2, 0.52, -0.12], 0.9, 0.8);
+        for (from, to) in [([-0.3, 0.3, 0.1], [-0.5, 0.5, 0.16]), ([-0.1, 0.5, -0.2], [-0.2, 0.76, -0.3]), ([0.34, 0.2, 0.1], [0.52, 0.32, 0.24])] {
+            b.limb("flat", "#f0e4cc", from, to, [0.03, 0.02], seg(5));
+        }
+    }
     if king {
         b.cyl("flat", GOLD, [0.17, 0.21, 0.13], [0.0, 0.67, 0.0], seg(8));
         for i in 0..5 {
@@ -170,6 +200,9 @@ fn goblin(k: &mut Kit, home: [f64; 2], reach: f64, cloth: &'static str) -> Roame
         b.add(&Geo::cone(0.085, 0.36, 4), "flat", SKIN, Opts { p: [s * 0.36, 0.84, 0.0], ..rot([0.0, 0.0, -s * 1.25]) });
         b.cuboid("glow", glow_color("#ffe25a", 1.4), [0.08, 0.06, 0.04], [s * 0.1, 0.83, 0.22], o());
         b.cuboid("flat", "#fff8e8", [0.035, 0.07, 0.03], [s * 0.07, 0.68, 0.22], o());
+    }
+    if k.dead() {
+        truth::stolen_face(&mut b);
     }
     b.cyl("flat", "#8d8494", [0.25, 0.16, 0.13], [0.0, 0.98, -0.02], seg(7));
     b.add(&Geo::cone(0.05, 0.16, 4), "flat", "#f0e4cc", Opts { p: [0.0, 1.1, -0.02], ..o() });
@@ -194,12 +227,15 @@ fn goblin(k: &mut Kit, home: [f64; 2], reach: f64, cloth: &'static str) -> Roame
 }
 
 fn sheep(k: &mut Kit, home: [f64; 2], reach: f64, size: f64, black: bool) -> Roamer {
-    let wool = if black { ["#5a4d5e", "#6c5e70"] } else { ["#fff6e8", "#f0e2d4"] };
+    let wool = if black || k.dead() { ["#5a4d5e", "#6c5e70"] } else { ["#fff6e8", "#f0e2d4"] };
     let mut b = Builder::new();
-    for (i, [x, y, z, r]) in [[0.0, 0.52, 0.0, 0.33], [0.13, 0.6, 0.24, 0.22], [-0.13, 0.6, 0.2, 0.22], [0.14, 0.58, -0.22, 0.23], [-0.14, 0.57, -0.24, 0.22], [0.0, 0.72, 0.0, 0.22]].into_iter().enumerate() {
+    if k.dead() {
+        truth::carcass(&mut b);
+    }
+    for (i, [x, y, z, r]) in [[0.0, 0.52, 0.0, 0.33], [0.13, 0.6, 0.24, 0.22], [-0.13, 0.6, 0.2, 0.22], [0.14, 0.58, -0.22, 0.23], [-0.14, 0.57, -0.24, 0.22], [0.0, 0.72, 0.0, 0.22]].into_iter().enumerate().filter(|_| !k.dead()) {
         b.ball("flat", wool[i % 2], r, [x, y, z], o());
     }
-    let face = if black { "#3a2f42" } else { "#6e5a62" };
+    let face = if black || k.dead() { "#3a2f42" } else { "#6e5a62" };
     let mut limbs: Vec<_> = [[-1.0, 1.0], [1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]]
         .map(|[x, z]| {
             let mut b = Builder::new();
@@ -213,7 +249,18 @@ fn sheep(k: &mut Kit, home: [f64; 2], reach: f64, size: f64, black: bool) -> Roa
     b2.ball("flat", wool[0], 0.14, [0.0, 0.12, 0.05], o());
     for s in SIDES {
         b2.cuboid("flat", face, [0.15, 0.06, 0.08], [s * 0.16, 0.04, 0.07], rot([0.0, 0.0, -s * 0.4]));
+        if k.dead() {
+            // des boucs, aux yeux qui luisent
+            b2.cuboid("glow", glow_color("#ff5a2a", 1.5), [0.035, 0.03, 0.03], [s * 0.07, 0.04, 0.275], o());
+            for (from, to, w) in [([0.06, 0.12, 0.02], [0.17, 0.3, -0.06], 0.045), ([0.17, 0.3, -0.06], [0.3, 0.3, -0.2], 0.036), ([0.3, 0.3, -0.2], [0.35, 0.16, -0.24], 0.024)] {
+                b2.limb("flat", "#d9c9b0", [s * from[0], from[1], from[2]], [s * to[0], to[1], to[2]], [w, w * 0.7], seg(6));
+            }
+            continue;
+        }
         b2.cuboid("flat", "#ffffff", [0.04, 0.05, 0.03], [s * 0.07, 0.04, 0.275], o());
+    }
+    if k.dead() {
+        truth::human_muzzle(&mut b2);
     }
     limbs.push(([0.0, 0.66, 0.38], b2));
     roamer(k, b, Kind::Sheep, home, reach, size, limbs)
@@ -255,11 +302,25 @@ fn villager(k: &mut Kit, at: [f64; 2], yaw: f64, [cloth, apron, hair, hat]: [&'s
         b.add(&Geo::cone(0.08, 0.3, 4), "flat", "#dfe4f2", Opts { p: [-0.33, 2.02, 0.14], ..o() });
     }
     let node = b.build(k.look, k.scene, k.root, "villageois");
-    k.stand(node, at);
-    k.scene.turn(node, 0.0, yaw, 0.0);
+    let node = if k.dead() {
+        // l'intro règle l'échelle du nœud posé : la carrure se règle un cran plus bas
+        let outer = k.scene.group(k.root, "villageois");
+        k.scene.attach(node, outer);
+        k.scene[node].scale = GRIM;
+        k.stand(outer, at);
+        k.scene.turn(outer, 0.0, yaw, 0.0);
+        node
+    } else {
+        k.stand(node, at);
+        k.scene.turn(node, 0.0, yaw, 0.0);
+        node
+    };
     let mut b = Builder::new();
     b.ball("flat", SKIN, 0.19, [0.0, 0.17, 0.0], o());
     b.ball("flat", hair, 0.205, [0.0, 0.2, -0.045], o());
+    if k.dead() {
+        truth::hollow_face(&mut b);
+    }
     for s in SIDES {
         b.cuboid("flat", "#2c1f35", [0.045, 0.07, 0.03], [s * 0.075, 0.18, 0.175], o());
     }
@@ -280,6 +341,9 @@ fn villager(k: &mut Kit, at: [f64; 2], yaw: f64, [cloth, apron, hair, hat]: [&'s
         }
     }
     let head = k.part(node, "tête", [0.0, 0.88, 0.0], b);
+    if k.dead() {
+        k.scene[head].scale = GRIM_HEAD;
+    }
     let mut b = Builder::new();
     b.limb("flat", cloth, [0.0; 3], [0.03, -0.28, 0.0], [0.085, 0.07], seg(6));
     b.ball("flat", SKIN, 0.06, [0.035, -0.33, 0.0], o());
@@ -345,6 +409,16 @@ impl Golem {
         // le cœur, une rune incandescente
         for (x, y, w, h) in [(0.0, 0.95, 0.12, 0.7), (0.17, 1.1, 0.34, 0.1), (-0.15, 0.82, 0.3, 0.1)] {
             b.cuboid("glow", glow_color("#ff8a4a", 1.6), [w, h, 0.05], [x, y - 0.2, 0.68], o());
+        }
+        if k.dead() {
+            // la pierre a pris avec elle ceux qui dormaient dessous
+            for (x, y, z, a, q) in [(-0.62, 0.8, 0.62, -0.2, 1.7), (0.6, 0.55, 0.64, 0.3, 1.8), (-0.45, 0.25, 0.66, 0.1, 1.5), (0.7, 1.2, 0.5, 0.4, 1.6), (-0.75, 1.35, 0.45, -0.4, 1.7), (0.25, 0.15, 0.66, -0.1, 1.4)] {
+                skull(&mut b, [x, y, z], a, q);
+            }
+            for (x, y, a) in [(-0.3, 1.25, 0.2), (0.42, 0.95, -0.3), (-0.75, 0.35, -0.5)] {
+                truth::hand(&mut b, [x, y, 0.72], a, [0.9, 0.35, 1.5], truth::BONE);
+            }
+            truth::heart(&mut b, [0.0, 0.75, 0.68], 1.0);
         }
         let body = k.part(node, "torse", [0.0, 0.62, -0.1], b);
         let mut b = Builder::new();
@@ -453,16 +527,18 @@ impl Folk {
             villager(k, [1.6, 1.0], 0.9, ["#4a5a9c", "#dfe4f2", "#e8743a", "#a8b0c8"], Tool::Spear),
         ];
         let golem = Golem::new(k);
+        // sur la plaine morte, ce sont des corbeaux
+        let feather = if k.dead() { ["#15121c", "#1c1826", "#15121c"] } else { ["#fff6e8", "#ffffff", "#a8a0b8"] };
         let birds = (0..7)
             .map(|i| {
                 let mut b = Builder::new();
-                b.cuboid("flat", "#fff6e8", [0.13, 0.11, 0.36], [0.0; 3], o());
+                b.cuboid("flat", feather[0], [0.13, 0.11, 0.36], [0.0; 3], o());
                 b.cuboid("flat", "#ffb04a", [0.05, 0.04, 0.12], [0.0, 0.0, 0.22], o());
                 let node = b.build(k.look, k.scene, k.root, "oiseau");
                 let wings = SIDES.map(|s| {
                     let mut b = Builder::new();
-                    b.cuboid("flat", "#ffffff", [0.34, 0.03, 0.2], [s * 0.18, 0.0, 0.0], o());
-                    b.cuboid("flat", "#a8a0b8", [0.2, 0.03, 0.14], [s * 0.42, 0.0, -0.03], o());
+                    b.cuboid("flat", feather[1], [0.34, 0.03, 0.2], [s * 0.18, 0.0, 0.0], o());
+                    b.cuboid("flat", feather[2], [0.2, 0.03, 0.14], [s * 0.42, 0.0, -0.03], o());
                     k.part(node, "aile", [s * 0.05, 0.03, 0.0], b)
                 });
                 Bird { node, wings, phase: i as f64 }

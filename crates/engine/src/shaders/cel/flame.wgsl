@@ -8,5 +8,5 @@ struct V { @builtin(position) clip: vec4f, @location(0) normal: vec3f, @location
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
   let b = v.tone * v.tone;
-  return vec4f(mix(b, mix(b, vec3f(1.0), 0.78), smoothstep(0.6, 0.68, dot(normalize(v.normal), normalize(eye() - v.world)))), 1.0);
+  return vec4f(mix(b, mix(b, vec3f(1.0), 0.78), smoothstep(0.6, 0.68, dot(normalize(v.normal), normalize(eye() - v.world)))) * EMIT, 1.0);
 }

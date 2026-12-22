@@ -274,7 +274,9 @@ pub fn style() -> Style {
     Style {
         size: R, wide: R / S, below: 6.5, hover: 0.0, middle: 0.0, pitch: 0.56, ink: 0.034, ink_color: "#2a1a34", ramp: [0.14, 0.05, 0.78],
         tint: "#9083b4", key: "#fff0d6", fill: "#4c4668", light: 0.14, paint: 0.24, rim: ("#ffd9a8", 0.5), glow: 1.25, sun: [-0.24, 0.72, 0.68],
-        beams: 0.3, pool: 1.4, soul: ["#ffd98a", "#fff6da"],
+        beams: 0.3, pool: 1.4, soul: ["#ffd98a", "#fff6da"], hatch: [0.0, 0.0],
+        line: ("#ffffff", 0.03),
+        air: None,
     }
 }
 

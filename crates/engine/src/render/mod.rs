@@ -121,9 +121,17 @@ struct GpuMaterial {
     _keep: Arc<Material>,
     bind: wgpu::BindGroup,
 }
+/// Ce que devient l'image après la scène.
+#[derive(PartialEq, Eq, Hash, Clone, Copy)]
+pub(crate) enum Kind {
+    Pixel,
+    Drawn,
+    /// Dessinée, avec rayons, brume et halo.
+    Misty,
+}
 struct Targets {
     size: (u32, u32),
-    drawn: bool,
+    kind: Kind,
     color: wgpu::TextureView,
     normal: Option<wgpu::TextureView>,
     multi: Option<wgpu::TextureView>,
@@ -132,6 +140,8 @@ struct Targets {
     output_view: wgpu::TextureView,
     post: wgpu::BindGroup,
     bloom: Option<Bloom>,
+    /// L'air, à demi-résolution : lumière ajoutée, et part de l'image qui passe.
+    air: Option<(wgpu::TextureView, wgpu::BindGroup)>,
 }
 struct ShadowMap {
     size: u32,
@@ -157,7 +167,8 @@ pub struct Renderer {
     cloud: wgpu::TextureView,
     shadows: HashMap<u32, ShadowMap>,
     pipelines: HashMap<PipeKey, wgpu::RenderPipeline>,
-    posts: HashMap<(bool, u64), wgpu::RenderPipeline>,
+    posts: HashMap<(Kind, u64), wgpu::RenderPipeline>,
+    airs: HashMap<u64, wgpu::RenderPipeline>,
     textures: HashMap<usize, (Arc<Texture>, wgpu::TextureView)>,
     materials: HashMap<usize, GpuMaterial>,
     meshes: HashMap<(usize, usize), GpuMesh>,
@@ -200,7 +211,7 @@ impl Renderer {
         let objects_bind = gpu.object_bind(&objects);
         let _ = d;
         Self {
-            frame, light, light_bind, objects, objects_bind, capacity, cloud, shadows: HashMap::new(), pipelines: HashMap::new(), posts: HashMap::new(),
+            frame, light, light_bind, objects, objects_bind, capacity, cloud, shadows: HashMap::new(), pipelines: HashMap::new(), posts: HashMap::new(), airs: HashMap::new(),
             textures: HashMap::new(), materials: HashMap::new(), meshes: HashMap::new(), targets: None, gpu,
         }
     }
@@ -222,6 +233,7 @@ impl Renderer {
     pub fn draw(&mut self, stage: Option<&Stage>, shot: &Shot, w: u32, h: u32) -> wgpu::Texture {
         let style = stage.and_then(Stage::drawn);
         let drawn = style.is_some();
+        let kind = style.map_or(Kind::Pixel, |s| if s.air.is_some() { Kind::Misty } else { Kind::Drawn });
         let zone = stage.is_some_and(|s| s.zone.is_some());
         let start = prelude(stage);
         let world = hash(&start);
@@ -232,7 +244,7 @@ impl Renderer {
         q.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         q.write_buffer(&self.light, 0, bytemuck::bytes_of(&light));
         self.shadow_map(sun.map);
-        self.fit(w, h, drawn);
+        self.fit(w, h, kind);
 
         // --- ce qu'il y a à dessiner
         let mut objects: Vec<u8> = vec![];
@@ -294,7 +306,7 @@ impl Renderer {
                 self.pipeline(i.mesh, world, &start, drawn, true);
             }
         }
-        self.post_pipeline(drawn, world, &start);
+        self.post_pipeline(kind, world, &start);
 
         let t = self.targets.as_ref().unwrap();
         let map = &self.shadows[&sun.map];
@@ -335,6 +347,20 @@ impl Renderer {
             self.render(&mut p, &solid, world, false);
             self.render(&mut p, &clear, world, false);
         }
+        if let Some((to, bind)) = &t.air {
+            let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("air"),
+                color_attachments: &[Some(attach(to, None, wgpu::Color::TRANSPARENT))],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            p.set_pipeline(&self.airs[&world]);
+            p.set_bind_group(0, &map.bind, &[]);
+            p.set_bind_group(1, bind, &[]);
+            p.draw(0..3, 0..1);
+        }
         if let Some(b) = &t.bloom {
             b.draw(&self.gpu, &mut e);
         }
@@ -347,7 +373,7 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            p.set_pipeline(&self.posts[&(drawn, world)]);
+            p.set_pipeline(&self.posts[&(kind, world)]);
             p.set_bind_group(0, &map.bind, &[]);
             p.set_bind_group(1, &t.post, &[]);
             p.draw(0..3, 0..1);
@@ -392,17 +418,18 @@ impl Renderer {
         });
         debug_assert_eq!(self.shadows[&size].size, size);
     }
-    fn fit(&mut self, w: u32, h: u32, drawn: bool) {
-        if self.targets.as_ref().is_some_and(|t| t.size == (w, h) && t.drawn == drawn) {
+    fn fit(&mut self, w: u32, h: u32, kind: Kind) {
+        if self.targets.as_ref().is_some_and(|t| t.size == (w, h) && t.kind == kind) {
             return;
         }
+        let drawn = kind != Kind::Pixel;
         let g = &self.gpu;
         let color = g.target("couleur", w, h, COLOR, 1);
         let normal = (!drawn).then(|| g.target("normales", w, h, COLOR, 1));
         let samples = if drawn { 4 } else { 1 };
         let multi = drawn.then(|| g.target("couleur ×4", w, h, COLOR, samples));
         let depth = g.target("profondeur", w, h, DEPTH, samples);
-        let bloom = (!drawn).then(|| Bloom::new(g, &color, w, h));
+        let bloom = (kind != Kind::Drawn).then(|| Bloom::new(g, &color, w, h));
         let output = g.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("image"),
             size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -415,12 +442,13 @@ impl Renderer {
             texture_binding_view_dimension: None,
         });
         let mut views = vec![&color];
-        if let (Some(n), Some(b)) = (&normal, &bloom) {
+        let air = (kind == Kind::Misty).then(|| (g.target("air", w.div_ceil(2), h.div_ceil(2), COLOR, 1), g.air_bind(&depth)));
+        if let (Some(n), Some(b)) = (normal.as_ref().or(air.as_ref().map(|a| &a.0)), &bloom) {
             views.extend([n, &depth, &b.result]);
         }
-        let post = g.post_bind(&views);
+        let post = g.post_bind(kind, &views);
         let output_view = output.create_view(&Default::default());
-        self.targets = Some(Targets { size: (w, h), drawn, color, normal, multi, depth, output, output_view, post, bloom });
+        self.targets = Some(Targets { size: (w, h), kind, color, normal, multi, depth, output, output_view, post, bloom, air });
     }
 
     fn upload(&mut self, i: &Item, stage: &Stage) {
@@ -527,12 +555,22 @@ impl Renderer {
         self.pipelines.insert(k, pipe);
     }
 
-    fn post_pipeline(&mut self, drawn: bool, world: u64, start: &str) {
+    fn post_pipeline(&mut self, kind: Kind, world: u64, start: &str) {
         let g = &self.gpu;
-        self.posts.entry((drawn, world)).or_insert_with(|| {
-            let (name, text) = if drawn { ("cel/post", cel::shaders::POST) } else { ("pixel/post", pixel::shaders::POST) };
+        if kind == Kind::Misty {
+            self.airs.entry(world).or_insert_with(|| {
+                let code = format!("{FRAME}\n{start}\n{SCREEN}\n{}", source("cel/air", cel::shaders::AIR));
+                g.screen_pipeline("cel/air", &g.shader("cel/air", &code), "air", COLOR, &g.air_layout())
+            });
+        }
+        self.posts.entry((kind, world)).or_insert_with(|| {
+            let (name, text) = match kind {
+                Kind::Pixel => ("pixel/post", pixel::shaders::POST),
+                Kind::Drawn => ("cel/post", cel::shaders::POST),
+                Kind::Misty => ("cel/misty", cel::shaders::MISTY),
+            };
             let code = format!("{FRAME}\n{start}\n{SCREEN}\n{SRGB}\n{}", source(name, text));
-            g.screen_pipeline(name, &g.shader(name, &code), "post", OUTPUT, &g.post_layout(!drawn))
+            g.screen_pipeline(name, &g.shader(name, &code), "post", OUTPUT, &g.post_layout(kind))
         });
     }
     /// Demi-largeur du bloc d'un monde.

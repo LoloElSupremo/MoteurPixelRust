@@ -33,6 +33,8 @@ pub mod shaders {
 pub struct Look {
     textures: HashMap<&'static str, TextureRef>,
     materials: HashMap<&'static str, Arc<Material>>,
+    /// Le constructeur livre alors des modèles dessinés à l'encre au lieu de pixel art.
+    pub redraw: Option<crate::cel::redraw::Redraw>,
 }
 impl Look {
     pub fn new() -> Self {

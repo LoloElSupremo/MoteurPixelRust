@@ -6,5 +6,5 @@ struct V { @builtin(position) clip: vec4f, @location(0) normal: vec3f, @location
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
   let b = v.tone.rgb * v.tone.rgb;
-  return vec4f(haze(mix(cel(b, normalize(v.normal), v.world, v.clip), b * 1.1, v.tone.w), v.world), 1.0);
+  return vec4f(haze(mix(cel(b, normalize(v.normal), v.world, v.clip), b * 1.1 * EMIT, v.tone.w), v.world), 1.0);
 }

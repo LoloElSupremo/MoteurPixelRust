@@ -2,11 +2,12 @@
 
 use super::kit::*;
 use super::layout::*;
+use super::truth::{self, hints, light};
 use crate::garden::{house, textures::sprite as G};
 use pixel_engine::color::glow_color;
 use pixel_engine::geometry::Geo;
 use pixel_engine::glam::{DMat4, DVec3};
-use pixel_engine::pixel::builder::{crystals, lantern, o, rot, seg, Builder, Opts};
+use pixel_engine::pixel::builder::{crystals, o, rot, seg, Builder, Opts};
 use pixel_engine::pixel::foliage::{Leaves, Sprite, Sprites};
 use pixel_engine::pixel::liquid::surface;
 use pixel_engine::scene::{Material, NodeId};
@@ -14,6 +15,8 @@ use pixel_engine::scene::{Material, NodeId};
 const FIRE: [&str; 3] = ["#ff6a26", "#ffa63c", "#fff0a8"];
 const COLD: [&str; 3] = ["#7a3fd0", "#b06bff", "#f0d4ff"];
 const TO_EYE: f64 = PI / 4.0;
+/// Dans la version claire, celle des pierres levées qui n'en est pas une.
+const HINT_STONE: usize = 6;
 
 /// Pièces que la vie du monde anime.
 pub struct Moving {
@@ -44,7 +47,18 @@ pub fn build(k: &mut Kit, leaves: &mut Leaves, garden: &mut Sprites) -> Moving {
 fn camp(k: &mut Kit, leaves: &mut Leaves, garden: &mut Sprites) {
     let [hx, hz] = HOUSE;
     let hy = height(hx, hz);
-    let g = house::build(k.look, k.scene, k.root, leaves, garden, [hx, hy, hz]);
+    let g = if k.dead() {
+        let g = truth::cottage().build(k.look, k.scene, k.root, "chaumière");
+        k.scene.at(g, hx, hy, hz);
+        g
+    } else {
+        house::build(k.look, k.scene, k.root, leaves, garden, [hx, hy, hz])
+    };
+    if k.hints() {
+        let mut b = Builder::new();
+        hints::tile(&mut b);
+        k.part(g, "tuile", [0.0; 3], b);
+    }
     k.grown.push((g, 1.15));
     k.square(hx, hz, 2.12, 1.66);
     k.square(hx - 0.78, hz + 2.0, 0.7, 0.45);
@@ -59,8 +73,12 @@ fn camp(k: &mut Kit, leaves: &mut Leaves, garden: &mut Sprites) {
         let (x, z) = (fx + c * 1.5, fz + s * 1.5);
         let mut b = Builder::new();
         b.m = spin(0.0, 0.0, 0.0, -a);
-        b.cyl("bark", "#8a5f49", [0.2, 0.19, len], [0.0, 0.17, 0.0], lying(8));
-        b.cyl("flat", "#e2b983", [0.15, 0.15, len + 0.02], [0.0, 0.17, 0.0], lying(8));
+        if k.dead() {
+            truth::bench(&mut b, len);
+        } else {
+            b.cyl("bark", "#8a5f49", [0.2, 0.19, len], [0.0, 0.17, 0.0], lying(8));
+            b.cyl("flat", "#e2b983", [0.15, 0.15, len + 0.02], [0.0, 0.17, 0.0], lying(8));
+        }
         k.put("banc", [x, z], b);
         k.round(x, z, 0.5);
     }
@@ -82,15 +100,19 @@ fn camp(k: &mut Kit, leaves: &mut Leaves, garden: &mut Sprites) {
         b.cuboid("stone", STONE[1], [0.5, 0.4, 0.5], [s * 1.35, 0.14, 0.0], o());
         b.cuboid("wood", WOOD, [0.24, 2.9, 0.24], [s * 1.35, 1.5, 0.0], upright());
         b.limb("wood", WOOD_D, [s * 1.35, 2.0, 0.0], [s * 0.75, 2.62, 0.0], [0.06, 0.06], seg(4));
-        lantern(&mut b, [s * 0.95, 2.18, 0.0], 1.2);
+        light(&mut b, k.dead(), [s * 0.95, 2.18, 0.0], 0.0, 1.2);
         b.cuboid("tile", "#b8503f", [1.9, 0.09, 0.62], [s * 0.86, 3.16, 0.0], rot([0.0, 0.0, -s * 0.26]));
         b.cuboid("tile", "#93393c", [1.9, 0.09, 0.8], [s * 0.88, 3.08, 0.0], rot([0.0, 0.0, -s * 0.26]));
         k.round(ax + yaw.cos() * 1.35 * s, az - yaw.sin() * 1.35 * s, 0.24);
     }
     b.cuboid("wood", WOOD_L, [3.2, 0.2, 0.2], [0.0, 2.72, 0.0], o());
     b.cuboid("wood", "#d9a56c", [1.3, 0.46, 0.09], [0.0, 2.3, 0.05], o());
-    b.cuboid("flat", WOOD_D, [0.9, 0.07, 0.03], [0.0, 2.38, 0.1], o());
-    b.cuboid("flat", WOOD_D, [0.62, 0.07, 0.03], [0.0, 2.22, 0.1], o());
+    if k.dead() {
+        truth::arch(&mut b);
+    } else {
+        b.cuboid("flat", WOOD_D, [0.9, 0.07, 0.03], [0.0, 2.38, 0.1], o());
+        b.cuboid("flat", WOOD_D, [0.62, 0.07, 0.03], [0.0, 2.22, 0.1], o());
+    }
     k.put("arche", [ax, az], b);
     k.lamp("#ffb45a", 4.4, 4.4, [ax, 2.0, az]);
     let c = [WOOD, WOOD_L];
@@ -128,16 +150,24 @@ fn stall(k: &mut Kit, at: [f64; 2]) {
         b.cuboid("flat", c, [0.33, 0.22, 0.05], [x, 1.64, 0.92], o());
     }
     // marchandises : fruits, fioles, lingots
-    for i in 0..15 {
+    let dead = k.dead();
+    for i in 0..if dead { 0 } else { 15 } {
         let (u, v) = ((i % 5) as f64, (i / 5) as f64);
+        if i == 9 && k.hints() {
+            hints::fruit(&mut b, [-0.86 + v * 0.36, 0.88, 0.26 + u * 0.07]);
+            continue;
+        }
         b.ball("flat", ["#e8553f", "#f2b53c", "#8cc250"][i / 5], 0.085, [-0.86 + v * 0.36 + (u % 2.0) * 0.14, 0.88, 0.26 + u * 0.07], o());
     }
-    for (i, c) in ["#e0405a", "#4f9ff0", "#8ff07a", "#c77bff"].into_iter().enumerate() {
+    for (i, c) in ["#e0405a", "#4f9ff0", "#8ff07a", "#c77bff"].into_iter().enumerate().filter(|_| !dead) {
         let x = 0.28 + i as f64 * 0.2;
         b.cyl("glow", glow_color(c, 1.2), [0.075, 0.075, 0.13], [x, 0.88, 0.46], seg(7));
         b.cyl("flat", "#f6e6c8", [0.03, 0.03, 0.09], [x, 0.98, 0.46], seg(5));
     }
-    lantern(&mut b, [0.0, 1.5, 0.45], 1.0);
+    if dead {
+        truth::stall(&mut b);
+    }
+    light(&mut b, dead, [0.0, 1.5, 0.45], 0.4, 1.0);
     k.put("étal", at, b);
     k.lamp("#ffb45a", 3.4, 3.4, [at[0], 1.4, at[1] + 0.7]);
     k.square(at[0], at[1] + 0.35, 1.2, 0.42);
@@ -158,7 +188,10 @@ fn forge(k: &mut Kit, [x, z]: [f64; 2]) {
     b.cuboid("flat", "#7d7890", [0.56, 0.14, 0.24], [-0.1, 0.58, 1.15], o());
     b.cuboid("glow", glow_color("#ff9d45", 1.8), [0.3, 0.04, 0.05], [-0.05, 0.67, 1.15], rot([0.0, 0.3, 0.0]));
     // épées au râtelier
-    for i in 0..3 {
+    if k.dead() {
+        truth::forge(&mut b);
+    }
+    for i in 0..if k.dead() { 0 } else { 3 } {
         let z = -0.2 + i as f64 * 0.3;
         b.cuboid("flat", "#dfe4f2", [0.05, 0.78, 0.09], [1.02, 0.62, z], rot([0.0, 0.0, 0.2]));
         b.cuboid("flat", GOLD, [0.06, 0.05, 0.24], [0.94, 1.0, z], o());
@@ -190,6 +223,11 @@ fn well(k: &mut Kit, [x, z]: [f64; 2]) {
     b.cyl("wood", WOOD_L, [0.07, 0.07, 1.3], [0.0, 1.55, 0.0], Opts { r: [0.0, 0.0, PI / 2.0], ..seg(7) });
     b.cuboid("flat", "#e8d3a8", [0.03, 0.5, 0.03], [0.05, 1.3, 0.0], o());
     b.cyl("wood", "#a86f48", [0.11, 0.14, 0.2], [0.05, 0.98, 0.0], seg(8));
+    if k.dead() {
+        truth::well(&mut b);
+    } else if k.hints() {
+        hints::fingers(&mut b);
+    }
     k.put("puits", [x, z], b);
     k.round(x, z, 0.72);
 }
@@ -211,6 +249,9 @@ fn tent(k: &mut Kit, [x, z]: [f64; 2], c: [&'static str; 2], s: f64) {
     for zz in SIDES {
         b.cuboid("wood", WOOD, [0.09, h + 0.25, 0.09], [0.0, h / 2.0 + 0.1, zz * d * 0.48], upright());
     }
+    if k.dead() {
+        truth::tent(&mut b, w, h, d);
+    }
     k.put("tente", [x, z], b);
     k.round(x, z, 0.95 * s);
 }
@@ -225,8 +266,14 @@ fn board(k: &mut Kit, [x, z]: [f64; 2]) {
     }
     b.cuboid("wood", WOOD_L, [1.3, 0.8, 0.07], [0.0, 1.05, 0.0], o());
     for (i, [px, py]) in [[-0.4, 1.18], [-0.05, 1.0], [0.38, 1.16], [0.3, 0.82], [-0.36, 0.82]].into_iter().enumerate() {
+        if k.dead() {
+            continue;
+        }
         b.cuboid("flat", ["#fff3dc", "#f6e6c8"][i % 2], [0.26, 0.28, 0.03], [px, py, 0.05], rot([0.0, 0.0, (i as f64 * 1.7).sin() * 0.14]));
         b.cuboid("flat", "#c65a46", [0.05, 0.05, 0.03], [px, py + 0.1, 0.07], o());
+    }
+    if k.dead() {
+        truth::board(&mut b);
     }
     // le point d'exclamation que tout aventurier connaît
     b.cuboid("glow", glow_color("#ffd45a", 2.0), [0.12, 0.34, 0.12], [0.0, 2.38, 0.0], o());
@@ -270,10 +317,22 @@ fn river(k: &mut Kit) {
     for s in SIDES {
         for i in 0..=5 {
             let t = i as f64 / 5.0;
-            b.cuboid("wood", WOOD, [0.15, 1.0, 0.15], p(t, s * side, 0.34), upright());
-            b.cuboid("wood", WOOD_L, [0.21, 0.08, 0.21], p(t, s * side, 0.86), o());
+            if k.dead() {
+                truth::bone(&mut b, p(t, s * side, -0.12), p(t, s * side, 0.82), 0.1);
+                if (1..5).contains(&i) {
+                    skull(&mut b, p(t, s * side, 1.0), if s > 0.0 { 1.2 } else { 0.4 }, 1.1);
+                }
+            } else {
+                b.cuboid("wood", WOOD, [0.15, 1.0, 0.15], p(t, s * side, 0.34), upright());
+                b.cuboid("wood", WOOD_L, [0.21, 0.08, 0.21], p(t, s * side, 0.86), o());
+            }
             if i < 5 {
                 let u = t + 0.2;
+                if k.dead() {
+                    truth::bone(&mut b, p(t + 0.02, s * side, 0.68), p(u - 0.02, s * side, 0.68), 0.075);
+                    // les côtes de ce que l'on enjambe
+                    truth::rib(&mut b, p(t + 0.1, s * side, 0.0), p(t + 0.1, s * (side + 0.75), -0.4), p(t + 0.1, s * 0.45, -1.2), 0.09);
+                }
                 b.limb("wood", WOOD_L, p(t, s * side, 0.72), p(u, s * side, 0.72), [0.06, 0.06], seg(5));
                 b.limb("wood", WOOD, p(t, s * side, 0.1), p(u, s * side, 0.66), [0.04, 0.04], seg(4));
                 b.limb("wood", WOOD_D, p(t, s * side * 0.9, -0.2), p(u, s * side * 0.9, -0.2), [0.1, 0.1], seg(5));
@@ -283,8 +342,8 @@ fn river(k: &mut Kit) {
         for t in [0.3, 0.7] {
             b.cyl("stone", STONE[1], [0.24, 0.2, 1.2], p(t, s * 0.6, -0.8), seg(7));
         }
-        lantern(&mut b, p(0.0, s * side, 1.06), 1.15);
-        lantern(&mut b, p(1.0, s * side, 1.06), 1.15);
+        light(&mut b, k.dead(), p(0.0, s * side, 1.06), TO_EYE, 1.15);
+        light(&mut b, k.dead(), p(1.0, s * side, 1.06), TO_EYE, 1.15);
     }
     k.put("pont", mid, b);
     for (t, z) in [(BRIDGE.from, 0.0), (BRIDGE.to, 0.0)] {
@@ -298,14 +357,31 @@ fn river(k: &mut Kit) {
     let p = planks(&mut b, &PIER, mid, base, ["#b0845e", "#a27550", "#bd926a"]);
     for i in 0..=4 {
         for s in SIDES {
+            if k.dead() {
+                truth::bone(&mut b, p(i as f64 / 4.0, s * 0.48, -0.85), p(i as f64 / 4.0, s * 0.48, 0.34), 0.09);
+                continue;
+            }
             b.cyl("wood", WOOD_D, [0.09, 0.08, 1.2], p(i as f64 / 4.0, s * 0.48, -0.25), Opts { turn: true, ..seg(6) });
         }
     }
-    lantern(&mut b, p(0.0, 0.48, 0.5), 1.1);
+    light(&mut b, k.dead(), p(0.0, 0.48, 0.5), TO_EYE, 1.1);
     k.put("ponton", mid, b);
     k.lamp("#ffb45a", 3.2, 3.6, [PIER.from[0], 0.7, PIER.from[1]]);
     boat(k, [-15.4, 13.0]);
     k.chest([-21.0, 15.7], TO_EYE);
+    if k.dead() {
+        // la rivière et le lac n'ont pas rendu tout le monde
+        for (i, [x, z]) in [[-17.2, 12.2], [-19.0, 12.9], [-14.2, 15.4], [-2.6, 7.9], [3.6, 3.6], [8.6, 1.9], [12.8, 0.6]].into_iter().enumerate() {
+            if water_d(x, z) > -0.25 {
+                continue;
+            }
+            let mut b = Builder::new();
+            truth::drowned(&mut b, [0.0; 3], TO_EYE + (i as f64 * 1.9).sin(), i);
+            let node = b.build(k.look, k.scene, k.root, "noyé");
+            k.scene.at(node, x, WATER_Y + 0.12, z);
+            k.grown.push((node, 2.8));
+        }
+    }
 }
 
 fn boat(k: &mut Kit, [x, z]: [f64; 2]) {
@@ -321,6 +397,9 @@ fn boat(k: &mut Kit, [x, z]: [f64; 2]) {
     }
     b.cuboid("wood", "#c69063", [0.74, 0.05, 0.2], [0.0, 0.16, 0.1], o());
     b.limb("wood", WOOD_L, [-0.75, 0.3, 0.25], [0.8, 0.22, -0.1], [0.03, 0.03], seg(4));
+    if k.dead() {
+        truth::boat(&mut b);
+    }
     let node = b.build(k.look, k.scene, k.root, "barque");
     k.scene.at(node, x, WATER_Y + 0.05, z);
     k.grown.push((node, 2.8));
@@ -335,11 +414,19 @@ fn crossroads(k: &mut Kit) {
     b.ball("flat", GOLD, 0.1, [0.0, 2.3, 0.0], o());
     for (i, (y, yaw, c)) in [(1.95, 0.8, "#d9a56c"), (1.62, -0.6, "#c98f5a"), (1.3, 2.4, "#d9a56c"), (0.98, 0.1, "#c98f5a")].into_iter().enumerate() {
         b.m = spin(0.0, y, 0.0, yaw);
+        if k.dead() {
+            truth::pointer(&mut b, i);
+            continue;
+        }
         b.cuboid("wood", c, [0.86, 0.22, 0.07], [0.42, 0.0, 0.08], o());
         b.cuboid("wood", c, [0.17, 0.17, 0.07], [0.86, 0.0, 0.08], rot([0.0, 0.0, PI / 4.0]));
         b.cuboid("flat", WOOD_D, [0.5 - i as f64 * 0.05, 0.05, 0.02], [0.42, 0.0, 0.125], o());
     }
     b.m = DMat4::IDENTITY;
+    if k.dead() {
+        super::kit::crow(&mut b, [0.0, 2.38, 0.0], 0.9);
+        skull(&mut b, [0.42, 0.24, 0.4], 0.8, 1.2);
+    }
     for i in 0..5 {
         let a = i as f64 * 1.3;
         let turn = k.r.turn3();
@@ -380,8 +467,15 @@ fn farm(k: &mut Kit) -> NodeId {
         for i in 0..m {
             let a = (i as f64 + (row % 2) as f64 * 0.5) / m as f64 * PI * 2.0;
             let c = ["#b8503f", "#c66249", "#a6453e", "#d07a56"][k.r.index(4)];
+            if k.dead() && (row * 5 + i * 7) % 6 == 0 {
+                continue;
+            }
             b.cuboid("tile", c, [rad * 2.0 * PI / m as f64 * 1.04, 0.08, 0.44], [a.sin() * rad, y, a.cos() * rad], Opts { q: Some(pixel_engine::glam::DQuat::from_rotation_y(a) * pixel_engine::glam::DQuat::from_rotation_x(0.92)), ..o() });
         }
+    }
+    if k.dead() {
+        // des tuiles sont tombées : on voit le noir du grenier
+        b.add(&Geo::cone(1.16, 1.9, 12), "flat", "#1d1428", Opts { p: [0.0, 5.0, 0.0], ..o() });
     }
     b.add(&Geo::cone(0.22, 0.4, 7), "flat", GOLD, Opts { p: [0.0, 5.95, 0.0], ..o() });
     // porte et fenêtres, vers la cour
@@ -398,6 +492,9 @@ fn farm(k: &mut Kit) -> NodeId {
     b.cuboid("flat", GOLD, [0.08, 0.08, 0.06], [0.22, 0.6, 0.17], o());
     b.cuboid("stone", STONE[0], [1.1, 0.14, 0.4], [0.0, 0.03, 0.3], o());
     b.m = DMat4::IDENTITY;
+    if k.dead() {
+        truth::mill(&mut b);
+    }
     let mill = k.put("moulin", [x, z], b);
     k.round(x, z, 1.55);
 
@@ -410,6 +507,10 @@ fn farm(k: &mut Kit) -> NodeId {
     b.cyl("flat", GOLD, [0.17, 0.12, 0.16], [0.0, 0.0, 0.12], lying(8));
     for i in 0..4 {
         b.m = DMat4::from_rotation_z(i as f64 * PI / 2.0);
+        if k.dead() {
+            truth::sail(&mut b, i);
+            continue;
+        }
         b.cuboid("wood", WOOD, [0.1, 2.75, 0.09], [0.0, 1.42, 0.0], upright());
         for j in 0..5 {
             let y = 0.72 + j as f64 * 0.46;
@@ -432,13 +533,28 @@ fn farm(k: &mut Kit) -> NodeId {
         }
         b.limb("wood", WOOD, [s * 0.35, 0.5, 0.7], [s * 0.26, 0.12, 1.65], [0.04, 0.035], seg(4));
     }
-    b.ball("flat", "#e0b040", 0.62, [0.0, 0.75, -0.02], sized([0.66, 0.6, 1.1]));
+    if k.dead() {
+        truth::cart(&mut b);
+        let mut b = Builder::new();
+        b.m = spin(0.0, 0.0, 0.0, -0.35);
+        truth::grist(&mut b);
+        // sans prise au sol : on marche dessus sans s'arrêter, comme dans les autres versions
+        k.put("mouture", [-14.0, 1.35], b);
+    } else {
+        b.ball("flat", "#e0b040", 0.62, [0.0, 0.75, -0.02], sized([0.66, 0.6, 1.1]));
+    }
     k.put("charrette", [-9.4, -1.3], b);
     k.round(-9.4, -1.3, 0.85);
     for (hx, hz, s) in [(-15.9, 0.9, 1.0), (-16.6, -0.4, 0.8), (-8.9, 6.1, 0.55), (-10.0, 5.0, 0.55), (-8.8, 5.0, 0.5)] {
         let mut b = Builder::new();
         for (i, [r0, r1]) in [[0.62, 0.7], [0.7, 0.66], [0.66, 0.42], [0.42, 0.08]].into_iter().enumerate() {
             b.cyl("wood", ["#dba93c", "#edc255", "#e3b448", "#f2cc66"][i], [r0 * s, r1 * s, 0.34 * s], [0.0, (0.15 + i as f64 * 0.33) * s, 0.0], Opts { turn: true, ..seg(9) });
+        }
+        if k.dead() {
+            b = Builder::new();
+            truth::heap(&mut b, &mut Rng::new((hx * -10.0) as u32), s);
+        } else if k.hints() && s == 1.0 {
+            hints::foot(&mut b);
         }
         k.put("meule", [hx, hz], b);
         k.round(hx, hz, 0.62 * s);
@@ -447,15 +563,26 @@ fn farm(k: &mut Kit) -> NodeId {
     let mut b = Builder::new();
     b.cuboid("wood", WOOD, [0.1, 2.0, 0.1], [0.0, 1.0, 0.0], upright());
     b.cuboid("wood", WOOD, [1.3, 0.09, 0.09], [0.0, 1.45, 0.0], o());
-    b.cyl("flat", "#c8453f", [0.3, 0.2, 0.7], [0.0, 1.28, 0.0], seg(7));
+    if k.dead() {
+        truth::scarecrow(&mut b);
+    } else {
+        b.cyl("flat", "#c8453f", [0.3, 0.2, 0.7], [0.0, 1.28, 0.0], seg(7));
+        b.ball("flat", "#f0dcae", 0.21, [0.0, 1.84, 0.0], o());
+    }
     for s in SIDES {
+        if k.dead() {
+            continue;
+        }
         b.cyl("flat", "#d86a4c", [0.14, 0.11, 0.42], [s * 0.4, 1.45, 0.0], Opts { r: [0.0, 0.0, s * PI / 2.0], ..seg(6) });
         b.cyl("flat", "#edc255", [0.05, 0.12, 0.16], [s * 0.68, 1.45, 0.0], Opts { r: [0.0, 0.0, -s * PI / 2.0], ..seg(6) });
         b.cuboid("flat", IRON, [0.05, 0.05, 0.03], [s * 0.07, 1.87, 0.19], o());
     }
-    b.ball("flat", "#f0dcae", 0.21, [0.0, 1.84, 0.0], o());
     b.cyl("flat", "#c99a3c", [0.42, 0.4, 0.04], [0.0, 2.0, 0.0], seg(10));
     b.add(&Geo::cone(0.24, 0.36, 8), "flat", "#dba93c", Opts { p: [0.0, 2.18, 0.0], ..rot([0.0, 0.0, 0.12]) });
+    if k.dead() {
+        super::kit::crow(&mut b, [0.62, 1.53, 0.0], 0.4);
+        super::kit::crow(&mut b, [-0.5, 1.53, 0.02], -0.7);
+    }
     let crow = k.put("épouvantail", [-19.2, 3.4], b);
     k.scene.turn(crow, 0.0, TO_EYE, 0.0);
     k.round(-19.2, 3.4, 0.2);
@@ -492,13 +619,19 @@ fn circle(k: &mut Kit) -> NodeId {
         let mut b = Builder::new();
         let lean = (r.next() - 0.5) * 0.18;
         b.m = spin(0.0, 0.0, 0.0, PI / 2.0 - a) * DMat4::from_rotation_z(lean);
-        b.cuboid("stone", STONE[i % 4], [0.74, h, 0.46], [0.0, h / 2.0 - 0.1, 0.0], upright());
-        b.cuboid("stone", STONE[(i + 1) % 4], [0.6, 0.24, 0.4], [0.05, h + 0.0, 0.0], rot([0.0, 0.0, 0.12]));
-        b.cuboid("flat", "#7c8a48", [0.7, 0.07, 0.42], [0.0, h + 0.13, 0.0], rot([0.0, 0.0, 0.12]));
+        if k.dead() {
+            truth::molar(&mut b, h);
+        } else if k.hints() && i == HINT_STONE {
+            hints::tooth(&mut b, h);
+        } else {
+            b.cuboid("stone", STONE[i % 4], [0.74, h, 0.46], [0.0, h / 2.0 - 0.1, 0.0], upright());
+            b.cuboid("stone", STONE[(i + 1) % 4], [0.6, 0.24, 0.4], [0.05, h + 0.0, 0.0], rot([0.0, 0.0, 0.12]));
+            b.cuboid("flat", "#7c8a48", [0.7, 0.07, 0.42], [0.0, h + 0.13, 0.0], rot([0.0, 0.0, 0.12]));
+        }
         // une rune sur chaque face
         for s in SIDES {
             for (px, py, w, hh) in [(0.0, 0.62, 0.06, 0.34), (0.09, 0.72, 0.2, 0.06), (-0.08, 0.54, 0.18, 0.06)] {
-                b.cuboid("glow", glow_color("#7af0c8", 1.7), [w, hh, 0.03], [px, h * py, s * 0.235], o());
+                b.cuboid("glow", glow_color("#7af0c8", 1.7), [w, hh, 0.03], [px, h * py, s * if k.dead() { 0.295 } else if k.hints() && i == HINT_STONE { 0.245 } else { 0.235 }], o());
             }
         }
         k.put("menhir", [cx + x, cz + z], b);
@@ -509,6 +642,9 @@ fn circle(k: &mut Kit) -> NodeId {
     b.cyl("stone", STONE[0], [0.5, 0.4, 0.6], [0.0, 0.4, 0.0], seg(8));
     b.cyl("stone", STONE[2], [0.56, 0.62, 0.14], [0.0, 0.76, 0.0], seg(8));
     b.add(&Geo::torus(0.44, 0.03, 4, 16, PI * 2.0), "glow", glow_color("#7af0c8", 1.8), Opts { p: [0.0, 0.84, 0.0], ..rot([PI / 2.0, 0.0, 0.0]) });
+    if k.dead() {
+        truth::altar(&mut b);
+    }
     let node = k.put("autel", [cx - 0.9, cz - 0.9], b);
     k.round(cx - 0.9, cz - 0.9, 0.7);
     let mut b = Builder::new();
@@ -518,6 +654,10 @@ fn circle(k: &mut Kit) -> NodeId {
     for (i, c) in STONE.into_iter().take(3).enumerate() {
         let a = i as f64 / 3.0 * PI * 2.0;
         b.rock("stone", c, 0.12, [a.cos() * 0.55, (a * 2.0).sin() * 0.1, a.sin() * 0.55], o());
+    }
+    if k.dead() {
+        b = Builder::new();
+        truth::relic(&mut b);
     }
     let altar = k.part(node, "relique", [0.0, 1.55, 0.0], b);
     k.lamp("#6af0c0", 6.5, 5.5, [cx - 0.9, 1.6, cz - 0.9]);
@@ -547,7 +687,16 @@ fn graves(k: &mut Kit) {
                 b.cuboid("flat", "#6e6678", [0.16, 0.05, 0.02], [0.0, 0.3, 0.08], o());
             }
             b.m = DMat4::IDENTITY;
-            b.ball("flat", "#8a6248", 0.4, [0.0, -0.04, 0.55], sized([0.7, 0.32, 1.1]));
+            if k.dead() {
+                truth::grave(&mut b, i + row * 2);
+            } else {
+                b.ball("flat", "#8a6248", 0.4, [0.0, -0.04, 0.55], sized([0.7, 0.32, 1.1]));
+            }
+            if k.dead() && i % 2 == 0 {
+                // un cierge veille encore
+                b.cyl("flat", "#f0e4cc", [0.05, 0.045, 0.16], [0.24, 0.12, 0.3], seg(7));
+                b.fire("#ffa63c", 0.14, [0.24, 0.19, 0.3]);
+            }
             k.put("tombe", [cx + x, cz + z], b);
             k.round(cx + x, cz + z, 0.24);
         }
@@ -566,6 +715,9 @@ fn graves(k: &mut Kit) {
     b.cuboid("glow", glow_color("#8f5cff", 1.3), [0.4, 0.7, 0.05], [0.0, 0.52, 0.71], o());
     for i in 0..4 {
         b.cuboid("flat", IRON, [0.04, 1.15, 0.04], [-0.24 + i as f64 * 0.16, 0.72, 0.76], o());
+    }
+    if k.dead() {
+        truth::vault(&mut b);
     }
     k.put("caveau", [x, z], b);
     k.square(x, z, 1.0, 0.95);
@@ -602,6 +754,11 @@ fn graves(k: &mut Kit) {
     ] {
         b.limb("bark", c, from, to, [w, w * 0.5], seg(5));
     }
+    if k.dead() {
+        super::kit::crow(&mut b, [0.84, 2.62, -0.2], 1.2);
+        super::kit::crow(&mut b, [-0.62, 2.55, 0.32], 0.2);
+        truth::gibbet(&mut b, [0.98, 2.86, 0.0]);
+    }
     k.put("arbre mort", [cx + 2.4, cz - 2.4], b);
     k.round(cx + 2.4, cz - 2.4, 0.24);
     k.lantern([cx + 2.3, cz + 1.4], 4.4);
@@ -629,7 +786,14 @@ fn goblins(k: &mut Kit) {
         let b = &mut parts[i * 4 / n];
         let lean = Opts { r: [a.sin() * 0.1, i as f64, -a.cos() * 0.1], ..seg(6) };
         b.cyl("bark", ["#9a6a4c", "#8a5c44", "#a87656"][i % 3], [0.19, 0.17, h], [x, up + h / 2.0 - 0.1, z], lean.clone());
-        b.add(&Geo::cone(0.17, 0.32, 6), "flat", "#e2b983", Opts { p: [x, up + h + 0.05, z], ..lean });
+        if k.dead() {
+            truth::stake(b, [x, up + h - 0.1, z], [a.cos() * -0.03, 0.5, a.sin() * -0.03]);
+        } else {
+            b.add(&Geo::cone(0.17, 0.32, 6), "flat", "#e2b983", Opts { p: [x, up + h + 0.05, z], ..lean });
+        }
+        if k.dead() && i % 4 == 1 {
+            skull(b, [x, up + h + 0.22, z], TO_EYE + (i as f64 * 1.9).sin() * 0.5, 1.15);
+        }
         k.round(cx + x, cz + z, 0.2);
     }
     for b in parts {
@@ -649,6 +813,9 @@ fn goblins(k: &mut Kit) {
         }
         b.cuboid("flat", "#3a2838", [0.5 * s, 0.86 * s, 0.1], [0.0, 0.42 * s, 0.83 * s], rot([-0.36, 0.0, 0.0]));
         b.cuboid("flat", "#c8453f", [0.24 * s, 0.24 * s, 0.05], [0.32 * s, 1.1 * s, 0.6 * s], rot([-0.4, 0.3, 0.8]));
+        if k.dead() {
+            truth::hut(&mut b, s);
+        }
         k.put("hutte", [cx + x, cz + z], b);
         k.round(cx + x, cz + z, 1.0 * s);
     }
@@ -663,13 +830,19 @@ fn goblins(k: &mut Kit) {
     b.ball("flat", "#4a4358", 0.36, [0.0, 0.95, 0.0], sized([1.0, 0.8, 1.0]));
     b.cyl("glow", glow_color("#9cf05a", 1.6), [0.29, 0.29, 0.05], [0.0, 1.14, 0.0], seg(10));
     b.cuboid("flat", IRON, [0.03, 0.55, 0.03], [0.0, 1.45, 0.0], o());
+    if k.dead() {
+        truth::stew(&mut b);
+    }
     k.part(fire, "chaudron", [0.0; 3], b);
     k.glint(6, "#b8f07a", [x, 1.6, z], [0.3, 0.4, 0.3]);
     // le totem
     let mut b = Builder::new();
     b.cyl("bark", "#8a5c44", [0.3, 0.26, 2.3], [0.0, 1.1, 0.0], seg(8));
     b.m = spin(0.0, 0.0, 0.0, TO_EYE);
-    for (y, c) in [(0.75, "#c8453f"), (1.55, "#e0a53c")] {
+    if k.dead() {
+        truth::totem(&mut b);
+    }
+    for (y, c) in [(0.75, "#c8453f"), (1.55, "#e0a53c")].into_iter().filter(|_| !k.dead()) {
         b.cuboid("wood", c, [0.62, 0.5, 0.56], [0.0, y, 0.0], o());
         for s in SIDES {
             b.cuboid("glow", glow_color("#c8f05a", 1.8), [0.13, 0.1, 0.04], [s * 0.15, y + 0.07, 0.29], rot([0.0, 0.0, s * 0.3]));
@@ -677,7 +850,7 @@ fn goblins(k: &mut Kit) {
         }
         b.cuboid("flat", "#3a2838", [0.4, 0.09, 0.03], [0.0, y - 0.11, 0.285], o());
     }
-    for s in SIDES {
+    for s in SIDES.into_iter().filter(|_| !k.dead()) {
         b.limb("flat", "#f6e6c8", [s * 0.25, 2.15, 0.0], [s * 0.75, 2.75, 0.0], [0.09, 0.02], seg(6));
         b.cuboid("wood", "#4f8f8c", [0.7, 0.36, 0.07], [s * 0.6, 1.55, -0.05], rot([0.0, 0.0, s * 0.3]));
     }
@@ -718,6 +891,9 @@ fn ruins(k: &mut Kit) {
     wall(&mut b, k, [-2.6, -2.0], [2.0, -2.0], &|t| 2.4 - t * 1.9);
     wall(&mut b, k, [-2.6, -1.6], [-2.6, 1.9], &|t| 2.3 - t * 1.6);
     wall(&mut b, k, [2.3, -0.4], [2.3, 1.2], &|_| 0.4);
+    if k.dead() {
+        truth::chapel(&mut b);
+    }
     // l'arche de la nef, encore debout
     for s in SIDES {
         b.cuboid("stone", STONE[2], [0.44, 1.9, 0.44], [0.3 + s * 0.95, 0.85, 0.2], o());
@@ -771,6 +947,9 @@ fn wreck(k: &mut Kit) {
         b.limb("wood", WOOD_L, [ax, ay, az], [ax + 0.22, ay + 0.42, az + 0.1], [0.022, 0.022], seg(4));
         b.cuboid("flat", "#c8453f", [0.09, 0.12, 0.03], [ax + 0.21, ay + 0.4, az + 0.1], rot([0.0, 0.4, -0.45]));
     }
+    if k.dead() {
+        truth::convoy(&mut b);
+    }
     k.put("convoi", [x, z], b);
     k.round(x, z, 1.15);
     k.crates([x - 1.5, z + 1.5]);
@@ -793,6 +972,10 @@ fn tower(k: &mut Kit) {
                 continue;
             }
             let rad = 1.5 - row as f64 * 0.012;
+            if k.dead() && (row * 5 + i * 3) % 7 == 0 {
+                // une tête sur sept tient lieu de moellon
+                skull(&mut b, [a.sin() * (rad + 0.12), 0.14 + row as f64 * 0.28, a.cos() * (rad + 0.12)], a, 1.45);
+            }
             let k = 0.94 + r.next() * 0.12;
             b.cuboid("stone", STONE[r.index(4)], [0.68, 0.29, 0.36], [a.sin() * rad, 0.1 + row as f64 * 0.28, a.cos() * rad], Opts { k, ..rot([0.0, a, 0.0]) });
         }
@@ -804,6 +987,20 @@ fn tower(k: &mut Kit) {
     for (a, y) in [(-0.3, 2.9), (1.9, 2.6)] {
         b.m = spin(f64::sin(a) * 1.52, y, f64::cos(a) * 1.52, a);
         b.cuboid("flat", "#2c1f35", [0.24, 0.6, 0.37], [0.0; 3], o());
+        if k.dead() {
+            truth::eye(&mut b, [0.0, 0.05, 0.2], 0.2, 0.15);
+        }
+    }
+    if k.dead() {
+        // la tour a grandi autour de quelque chose
+        b.m = DMat4::IDENTITY;
+        truth::spine(&mut b, [0.0, 0.0, 0.0], [0.1, 3.9, 0.1], 15, 0.2, [0.7, 0.0, 0.7]);
+        for i in 0..6 {
+            for s in SIDES {
+                let y = 3.4 - i as f64 * 0.5;
+                truth::rib(&mut b, [0.0, y, 0.0], [s * 1.5, y + 0.15, -s], [s * 0.5 + 0.7, y - 0.35, 0.8 - s * 0.4], 0.09);
+            }
+        }
     }
     b.m = DMat4::IDENTITY;
     k.put("tour", [x, z], b);
@@ -871,6 +1068,12 @@ fn bones(k: &mut Kit) {
         }
     }
     b.m = DMat4::IDENTITY;
+    if k.dead() {
+        truth::dragon(&mut b);
+        b.m = spin(3.05, 0.32, 1.35, 0.35);
+        truth::dragon_eye(&mut b);
+        b.m = DMat4::IDENTITY;
+    }
     // une aile dressée vers le ciel
     for (from, to) in [([0.5, 1.2, -1.0], [0.2, 2.7, -1.9]), ([0.2, 2.7, -1.9], [-1.5, 3.3, -2.5]), ([0.2, 2.7, -1.9], [-1.6, 2.0, -2.9]), ([0.2, 2.7, -1.9], [-0.9, 1.0, -3.0])] {
         b.limb("flat", bone, from, to, [0.1, 0.04], seg(5));
@@ -923,6 +1126,9 @@ fn dungeon(k: &mut Kit) {
     for i in 0..3 {
         b.cuboid("stone", STONE[i % 4], [2.1 + i as f64 * 0.3, 0.16, 0.42], [0.0, 0.16 - i as f64 * 0.09, 0.5 + i as f64 * 0.34], o());
     }
+    if k.dead() {
+        truth::throat(&mut b);
+    }
     let node = b.build(k.look, k.scene, k.root, "donjon");
     k.scene.at(node, x, y0, z);
     k.grown.push((node, 2.6));
@@ -950,7 +1156,11 @@ fn arena(k: &mut Kit) -> NodeId {
         let h = if front > 0.2 { 0.7 + (i % 3) as f64 * 0.35 } else { 2.9 + (i % 2) as f64 * 0.3 };
         let mut b = Builder::new();
         b.cuboid("stone", STONE[1], [0.84, 0.24, 0.84], [0.0, 0.08, 0.0], rot([0.0, -a, 0.0]));
-        b.cyl("stone", STONE[2], [0.31, 0.27, h], [0.0, h / 2.0 + 0.1, 0.0], seg(9));
+        if k.dead() {
+            truth::column(&mut b, h);
+        } else {
+            b.cyl("stone", STONE[2], [0.31, 0.27, h], [0.0, h / 2.0 + 0.1, 0.0], seg(9));
+        }
         if front > 0.2 {
             b.cyl("stone", STONE[0], [0.27, 0.12, 0.26], [0.05, h + 0.16, 0.0], Opts { r: [0.2, 0.0, 0.25], ..seg(9) });
         } else {
@@ -1021,11 +1231,20 @@ fn arena(k: &mut Kit) -> NodeId {
     b.m = DMat4::IDENTITY;
     crystals(&mut b, [-1.7, 0.1, 0.3], [-0.4, 1.0, 0.3], ["#4a6bd8", "#7a9cf0", "#d8e8ff"], 6, 1.1, &mut k.r);
     crystals(&mut b, [1.7, 0.1, 0.3], [0.4, 1.0, 0.3], ["#4a6bd8", "#7a9cf0", "#d8e8ff"], 6, 1.0, &mut k.r);
+    if k.dead() {
+        truth::socket(&mut b);
+    }
     let node = k.put("portail", [px, pz], b);
     k.scene.turn(node, 0.0, TO_EYE, 0.0);
     let veil = k.scene.group(node, "voile");
     k.scene.at(veil, 0.0, 1.6, 0.0);
-    let m = Material::new("plains/portal", include_str!("shaders/portal.wgsl")).double_sided().color(0, "#1f2f8a").color(1, "#4a7af0").color(2, "#c8f0ff");
+    let m = match k.mood {
+        Some(_) => Material::new("plains/ink-portal", include_str!("ink/shaders/portal.wgsl")),
+        None => Material::new("plains/portal", include_str!("shaders/portal.wgsl")),
+    };
+    let veil_tones = if k.dead() { ["#06171b", "#23727a", "#c4fff2"] } else { ["#1f2f8a", "#4a7af0", "#c8f0ff"] };
+    let m = m.double_sided().color(0, veil_tones[0]).color(1, veil_tones[1]).color(2, veil_tones[2]);
+    let m = if k.dead() { m.param(3, [1.0, 0.0, 0.0, 0.0]) } else { m };
     let mut disc = Geo::circle(1.2, 28);
     for (uv, p) in disc.uv.iter_mut().zip(&disc.pos) {
         *uv = [p[0] / 2.4 + 0.5, p[1] / 2.4 + 0.5];
@@ -1057,6 +1276,9 @@ fn statue(k: &mut Kit, at: [f64; 2]) {
     b.cuboid("stone", STONE[2], [0.42, 0.09, 0.1], [0.0, 1.6, 0.36], o());
     for s in SIDES {
         b.limb("stone", STONE[0], [s * 0.3, 1.62, 0.05], [s * 0.05, 1.68, 0.38], [0.1, 0.07], seg(6));
+    }
+    if k.dead() {
+        truth::statue(&mut b);
     }
     k.put("statue", at, b);
     k.round(at[0], at[1], 0.5);

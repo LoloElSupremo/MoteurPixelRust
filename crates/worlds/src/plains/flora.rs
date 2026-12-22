@@ -128,12 +128,13 @@ impl Wild {
     }
 
     /// Un nœud par carreau, et son rang dans l'intro.
-    pub fn build(&self, look: &mut Look, scene: &mut Scene, parent: NodeId, leaves: &mut Leaves) -> Vec<(NodeId, f64)> {
+    /// `dead` : ne restent debout que les troncs des sapins, les autres arbres sont bâtis à part.
+    pub fn build(&self, look: &mut Look, scene: &mut Scene, parent: NodeId, leaves: &mut Leaves, dead: bool) -> Vec<(NodeId, f64)> {
         let mut tiles: BTreeMap<(i32, i32), Builder> = BTreeMap::new();
         let key = |x: f64, z: f64| ((x / TILE).floor() as i32, (z / TILE).floor() as i32);
         let home = |(i, j): (i32, i32)| [(i as f64 + 0.5) * TILE, (j as f64 + 0.5) * TILE];
         let mut r = Rng::new(19);
-        for t in &self.trees {
+        for t in self.trees.iter().filter(|t| !dead || t.kind == Kind::Pine) {
             let k = key(t.x, t.z);
             let b = tiles.entry(k).or_default();
             let at = [t.x, height(t.x, t.z), t.z];
@@ -145,6 +146,12 @@ impl Wild {
             let b = tiles.entry(k).or_default();
             b.m = DMat4::from_translation(DVec3::new(s.x - home(k)[0], height(s.x, s.z), s.z - home(k)[1]));
             let c = ["#a79fae", "#8f879c", "#b8aca8", "#a19599"][r.index(4)];
+            if dead && s.s > 0.32 {
+                // ces pierres-là ont des orbites : des têtes de géants, enfouies jusqu'aux joues
+                b.m *= DMat4::from_rotation_y(PI / 4.0 + (s.x * 3.1).sin() * 0.5) * DMat4::from_rotation_x(-0.45);
+                super::kit::skull(b, [0.0, s.s * 0.45, 0.0], 0.0, s.s * 6.2);
+                continue;
+            }
             b.rock("stone", c, s.s, [0.0, s.s * 0.35, 0.0], Opts { r: r.turn3(), s: [1.15, 0.9, 1.0], ..o() });
             if s.s > 0.4 {
                 b.rock("stone", c, s.s * 0.55, [s.s * 0.9, s.s * 0.15, s.s * 0.4], Opts { r: r.turn3(), k: 0.92, ..o() });
@@ -162,6 +169,10 @@ impl Wild {
     }
 }
 
+/// Boules de feuillage d'un arbre large, puis d'un bouleau : place et rayon.
+pub const ROUND_CROWN: [[f64; 4]; 5] = [[0.0, 2.85, 0.0, 0.92], [-0.75, 2.2, 0.2, 0.72], [0.7, 2.25, 0.35, 0.7], [0.15, 2.2, -0.75, 0.68], [-0.1, 2.0, 0.75, 0.6]];
+pub const TALL_CROWN: [[f64; 4]; 4] = [[0.0, 3.3, 0.0, 0.56], [0.2, 2.65, 0.1, 0.62], [-0.25, 2.2, -0.05, 0.58], [0.2, 1.75, 0.2, 0.42]];
+
 /// Un arbre, au repère `b.m` pour le bois et à `at` pour les feuilles.
 fn grow(b: &mut Builder, leaves: &mut Leaves, kind: Kind, at: [f64; 3], s: f64, r: &mut Rng) {
     let delay = 1.4 + (at[0].hypot(at[2]) * 0.12).min(2.5);
@@ -169,7 +180,10 @@ fn grow(b: &mut Builder, leaves: &mut Leaves, kind: Kind, at: [f64; 3], s: f64, 
     let mut blob = |b: &mut Builder, [x, y, z]: [f64; 3], rad: [f64; 3], ramp: usize, core: &str, density: f64, size: f64, tone: f64| {
         let p = [(x * cos - z * sin) * s, y * s, (x * sin + z * cos) * s];
         let rad = rad.map(|v| v * s);
-        b.ball("flat", core, 1.0, p, Opts { s: rad.map(|v| v * 0.72), ..o() });
+        // à l'encre, une boule de feuillage est pleine
+        if !leaves.noted {
+            b.ball("flat", core, 1.0, p, Opts { s: rad.map(|v| v * 0.72), ..o() });
+        }
         leaves.blob([at[0] + p[0], at[1] + p[1], at[2] + p[2]], rad, density / (s * s), None, Leaf { ramp, size: size * s.sqrt(), delay, tone, sway: 1.0 });
     };
     let trunk = |b: &mut Builder, c: &str, h: f64, r0: f64, r1: f64| {
@@ -187,7 +201,7 @@ fn grow(b: &mut Builder, leaves: &mut Leaves, kind: Kind, at: [f64; 3], s: f64, 
                 _ => (new::RUST, "#a9502a", "#7a5648"),
             };
             trunk(b, bark, 1.7, 0.25, 0.14);
-            for [x, y, z, q] in [[0.0, 2.85, 0.0, 0.92], [-0.75, 2.2, 0.2, 0.72], [0.7, 2.25, 0.35, 0.7], [0.15, 2.2, -0.75, 0.68], [-0.1, 2.0, 0.75, 0.6]] {
+            for [x, y, z, q] in ROUND_CROWN {
                 blob(b, [x, y, z], [q, q * 0.84, q], ramp, core, 88.0, 0.5, (y - 2.4) * 0.12);
             }
         }
@@ -199,7 +213,7 @@ fn grow(b: &mut Builder, leaves: &mut Leaves, kind: Kind, at: [f64; 3], s: f64, 
             }
             let gold = r.next() > 0.6;
             let (ramp, core) = if gold { (new::GOLD, "#b88a2e") } else { (ramp::lime, "#5c9440") };
-            for [x, y, z, q] in [[0.0, 3.3, 0.0, 0.56], [0.2, 2.65, 0.1, 0.62], [-0.25, 2.2, -0.05, 0.58], [0.2, 1.75, 0.2, 0.42]] {
+            for [x, y, z, q] in TALL_CROWN {
                 blob(b, [x, y, z], [q, q * 1.0, q], ramp, core, 110.0, 0.42, (y - 2.5) * 0.12);
             }
         }

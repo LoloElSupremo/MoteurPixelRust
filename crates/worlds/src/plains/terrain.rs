@@ -6,7 +6,7 @@ use crate::garden::textures::{ramp, side_of, sprite};
 use pixel_engine::geometry::Geo;
 use pixel_engine::glam::{DMat4, DVec3};
 use pixel_engine::pixel::block::{block, Block, Cave, Tone};
-use pixel_engine::pixel::builder::{crystals, lantern, o, seg, Opts};
+use pixel_engine::pixel::builder::{crystals, lantern, o, seg, Builder, Opts};
 use pixel_engine::pixel::foliage::{Leaves, Sprites};
 use pixel_engine::pixel::liquid::{fall, surface, Fall};
 use pixel_engine::pixel::Look;
@@ -52,7 +52,7 @@ pub fn ground(scene: &mut Scene, parent: NodeId, painted: &TextureRef) -> NodeId
 }
 
 /// Deux cavités sur les faces que l'on voit d'abord : la grotte de la cascade et une galerie de cristaux.
-const CAVES: [Cave; 2] = [
+pub const CAVES: [Cave; 2] = [
     Cave { f: 1, s: -FALL_Z, y: POOL_Y - 0.35, w: 2.3, h: 2.1, d: 2.2, c: "#7a7390", mat: "stone", round: false, frame: false },
     Cave { f: 0, s: -6.5, y: -3.3, w: 2.6, h: 2.0, d: 2.6, c: "#4a3f6c", mat: "stone", round: false, frame: false },
 ];
@@ -85,7 +85,11 @@ pub fn slab(look: &mut Look, scene: &mut Scene, parent: NodeId, leaves: &mut Lea
             vines: 24,
         },
     );
-    let (b, r) = (&mut parts.b, &mut parts.r);
+    dress(&mut parts.b, &mut parts.r);
+    parts.finish(look, scene)
+}
+/// Ce que cachent les deux cavités.
+pub fn dress(b: &mut Builder, r: &mut Rng) {
     // bassin de la cascade
     b.add(&Geo::sphere_with(2.1, 14, 6, 0.0, PI * 2.0, PI / 2.0, PI / 2.0), "stone", "#837c98", Opts { p: [R - 0.02, POOL_Y + 0.02, FALL_Z], s: [1.0, 0.5, 1.0], ..o() });
     for i in 0..=17 {
@@ -104,8 +108,10 @@ pub fn slab(look: &mut Look, scene: &mut Scene, parent: NodeId, leaves: &mut Lea
         crystals(b, [x, if up { -3.3 } else { -1.75 }, R - 0.7 - r.next() * 0.7], [0.1, if up { 1.0 } else { -1.0 }, 0.5], ["#7a3fd0", "#a86bf0", "#e8c8ff"], 6, 0.7 + r.next() * 0.4, r);
     }
     lantern(b, [-6.5, -1.95, R - 0.3], 1.1);
-    parts.finish(look, scene)
 }
+
+/// La cascade, du bord du bloc au bassin.
+pub const FALL: Fall = Fall { x: R, z: FALL_Z, width: 2.3, top: WATER_Y, bottom: POOL_Y - 0.02, tones: ["#2f9ab4", "#5cc9d0", "#a6ecea", "#f2fffb"], glow: 0.16 };
 
 pub fn water(scene: &mut Scene, parent: NodeId) -> NodeId {
     const WATER: &str = include_str!("shaders/water.wgsl");
@@ -118,24 +124,26 @@ pub fn water(scene: &mut Scene, parent: NodeId) -> NodeId {
     scene.at(open, 0.0, WATER_Y, 0.0);
     scene.mesh(open, surface(&g, Material::new("plains/water", WATER).texture(&data), false));
 
-    fall(scene, group, Fall { x: R, z: FALL_Z, width: 2.3, top: WATER_Y, bottom: POOL_Y - 0.02, tones: ["#2f9ab4", "#5cc9d0", "#a6ecea", "#f2fffb"], glow: 0.16 });
+    fall(scene, group, FALL);
     let mut g = Geo::circle(2.0, 24);
     g.transform(&flat);
     let pool = scene.group(group, "bassin");
     scene.at(pool, R - 0.02, POOL_Y, FALL_Z);
     scene.mesh(pool, surface(&g, Material::new("plains/water", WATER).texture(&data).param(0, [1.0, R as f32 + 0.35, FALL_Z as f32, 0.0]), false));
 
-    // le gué : de grosses pierres plates
-    let mut b = pixel_engine::pixel::builder::Builder::new();
+    ford(&mut Look::new(), scene, group);
+    group
+}
+/// Le gué : de grosses pierres plates.
+pub fn ford(look: &mut Look, scene: &mut Scene, parent: NodeId) {
+    let mut b = Builder::new();
     let mut r = Rng::new(5);
     for i in 0..6 {
         let t = (i as f64 + 0.4) / 6.0;
         let (x, z) = (lerp(FORD.from[0], FORD.to[0], t) + (r.next() - 0.5) * 0.3, lerp(FORD.from[1], FORD.to[1], t));
         b.cyl("stone", ["#b5abb0", "#a39aa4"][i % 2], [0.5, 0.42, 0.34], [x, FORD.y - 0.16, z], Opts { r: [0.0, r.next() * 3.0, 0.0], s: [1.15, 1.0, 0.8], ..seg(8) });
     }
-    let look = &mut Look::new();
-    b.build(look, scene, group, "gué");
-    group
+    b.build(look, scene, parent, "gué");
 }
 
 /// Lumières de la tranche : la grotte de la cascade et la galerie de cristaux.

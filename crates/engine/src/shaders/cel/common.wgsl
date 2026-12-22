@@ -75,15 +75,59 @@ fn lamplight(p: vec3f, n: vec3f, s: f32) -> vec3f {
   }
   return sum * GLOW;
 }
-fn cel(base: vec3f, n: vec3f, p: vec3f, at: vec4f) -> vec3f {
+fn aplat(base: vec3f, n: vec3f, p: vec3f, at: vec4f) -> vec3f {
   let d = dot(n, F.sun.xyz) + noise(p * vec3f(2.2, 3.8, 2.2)) * PAINT; // le bord de l'ombre tel qu'un pinceau le laisse
   let sh = smoothstep(0.18, 0.82, sunlight(p, n, at));
   let t = smoothstep(EDGE - SOFT, EDGE + SOFT, d) * sh;
   let h = smoothstep(HIGH - SOFT, HIGH + SOFT, d) * sh;
-  var c = mix(base * TINT, base * KEY, t) + base * h * LIGHT + (base * 0.75 + 0.05) * lamplight(p, n, 0.07);
+  // en gravure, ce qui est trop fin pour les hachures garde un peu de leur papier
+  var c = mix(base * mix(TINT, KEY, HATCH_PAPER * 0.4), base * KEY, t) + base * h * LIGHT + (base * 0.75 + 0.05) * lamplight(p, n, 0.07);
   let v = normalize(eye() - p);
   let f = 1.0 - max(dot(n, v), 0.0);
   c += base * FILL * (1.0 - t) * (smoothstep(0.42, 0.5, dot(n, v) + n.y * 0.25) * 0.6 + 0.4);
   c += RIM * smoothstep(0.62, 0.62 + SOFT + 0.04, f) * (n.y * 0.5 + 0.5) * RIM_POWER * (base + 0.12);
   return c;
+}
+
+// ---------------------------------------------------------------- gravure
+// Tailles parallèles, tenues au monde : l'écart, en pixels, reste le même quand on s'approche, car une
+// taille sur deux naît ou s'éteint. dark : part du blanc que l'encre mange.
+fn tailles(p: vec3f, dir: vec3f, wob: f32, dark: f32) -> f32 {
+  let u = dot(p, dir);
+  let w = max(length(vec2f(dpdx(u), dpdy(u))), 0.00001);
+  let gap = max(F.half.w / HATCH, 3.0);
+  let o = log2(w * gap);
+  let s = exp2(floor(o) + 1.0);
+  let v = (u + wob) / s;
+  let one = abs(fract(v + 0.5) - 0.5) * s / w;
+  let two = abs(fract(v) - 0.5) * s / w;
+  let k = dark * gap * 0.5;
+  let j = k * (1.0 - fract(o));
+  let a = (1.0 - smoothstep(k - 0.6, k + 0.6, one)) * smoothstep(0.1, 0.7, k);
+  let b = (1.0 - smoothstep(j - 0.6, j + 0.6, two)) * smoothstep(0.1, 0.7, j);
+  return max(a, b);
+}
+// L'ombre n'est plus une couleur : c'est la même matière, sous des tailles qui s'épaississent puis se croisent.
+fn engraved(base: vec3f, n: vec3f, p: vec3f, at: vec4f) -> vec3f {
+  let rough = noise(p * vec3f(2.2, 3.8, 2.2));
+  let d = dot(n, F.sun.xyz) + rough * PAINT;
+  let sh = smoothstep(0.18, 0.82, sunlight(p, n, at));
+  let t = smoothstep(EDGE - SOFT, EDGE + SOFT, d) * sh;
+  let h = smoothstep(HIGH - SOFT, HIGH + SOFT, d) * sh;
+  let lamps = lamplight(p, n, 0.07);
+  let form = smoothstep(-0.9, EDGE + 0.1, d);
+  let v = normalize(eye() - p);
+  let edge = 1.0 - max(dot(n, v), 0.0);
+  let light = mix(form * (0.3 + 0.25 * sh), 1.0, t * (0.72 + 0.28 * smoothstep(EDGE, HIGH, d))) + dot(lamps, vec3f(0.5)) - smoothstep(0.45, 0.9, edge) * 0.12;
+  let dark = 1.0 - clamp(light, 0.0, 1.0);
+  let wob = (rough * 0.5 + noise(p * 0.9)) * 0.05;
+  let one = tailles(p, vec3f(0.3, 0.73, 0.62), wob, smoothstep(0.12, 0.95, dark) * 0.62);
+  let two = tailles(p, vec3f(-0.71, 0.58, -0.4), wob, smoothstep(0.58, 1.0, dark) * 0.55);
+  var c = mix(base * mix(TINT, KEY, HATCH_PAPER), base * KEY, t) + base * h * LIGHT + (base * 0.75 + 0.05) * lamps;
+  c += RIM * smoothstep(0.62, 0.62 + SOFT + 0.04, edge) * (n.y * 0.5 + 0.5) * RIM_POWER * (base + 0.12);
+  return mix(c, INK, max(one, two));
+}
+fn cel(base: vec3f, n: vec3f, p: vec3f, at: vec4f) -> vec3f {
+  if (HATCH > 0.0) { return engraved(base, n, p, at); }
+  return aplat(base, n, p, at);
 }
