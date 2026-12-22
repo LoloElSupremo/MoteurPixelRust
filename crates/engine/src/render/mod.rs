@@ -8,7 +8,7 @@ mod blit;
 mod gpu;
 mod light;
 
-pub use blit::Blit;
+pub use blit::{Blit, Layer};
 pub use gpu::Gpu;
 
 use crate::math::S;

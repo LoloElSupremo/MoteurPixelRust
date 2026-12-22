@@ -1,5 +1,7 @@
-//! Captures sans fenêtre : `--screenshot <monde> <dossier> <LxH> <nom:lacet,tangage,zoom,x,y,z>…`
+//! Captures sans fenêtre.
 
+use crate::menu::Menu;
+use crate::visit::Visit;
 use pixel_engine::glam::DVec3;
 use pixel_engine::render::{Cut, Gpu, Renderer, Shot};
 use pixel_engine::view::{Pose, View};
@@ -13,10 +15,36 @@ pub fn open() -> Result<Renderer, String> {
     Ok(Renderer::new(Arc::new(gpu)))
 }
 
-pub fn run(args: &[String]) -> Result<(), String> {
+fn parse(size: &str) -> Result<(u32, u32), String> {
+    size.split_once('x')
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .filter(|&(w, h)| w > 0 && h > 0)
+        .ok_or_else(|| "taille attendue : 960x800".into())
+}
+
+/// Le menu, puis chaque vignette à part.
+pub fn menu(dir: &str, size: &str) -> Result<(), String> {
+    let (w, h) = parse(size)?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{dir} : {e}"))?;
+    let mut visit = Visit::new(open()?, true);
+    let mut menu = Menu::new();
+    menu.resize(w, h, 1.0);
+    while let Some((i, size)) = menu.missing() {
+        let cover = visit.cover(i, size);
+        let path = format!("{dir}/{}.png", WORLDS[i].id);
+        cover.save(&path).map_err(|e| format!("{path} : {e}"))?;
+        menu.set_cover(i, cover);
+    }
+    let path = format!("{dir}/menu.png");
+    menu.draw().save(&path).map_err(|e| format!("{path} : {e}"))?;
+    println!("{path}");
+    Ok(())
+}
+
+pub fn world(args: &[String]) -> Result<(), String> {
     let [world, dir, size, shots @ ..] = args else { return Err("il manque un monde, un dossier ou une taille".into()) };
     let meta = WORLDS.iter().find(|w| w.id == world).ok_or_else(|| format!("monde inconnu : {world}"))?;
-    let (w, h) = size.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).ok_or("taille attendue : 960x800")?;
+    let (w, h) = parse(size)?;
     let time: f64 = std::env::var("T").ok().and_then(|t| t.parse().ok()).unwrap_or(10.0);
     std::fs::create_dir_all(dir).map_err(|e| format!("{dir} : {e}"))?;
 

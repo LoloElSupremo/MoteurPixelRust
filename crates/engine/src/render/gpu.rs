@@ -130,6 +130,14 @@ impl Gpu {
         }
         gpu.create_view(&Default::default())
     }
+    /// Image simple, quatre octets par pixel, lue telle quelle.
+    pub fn picture(&self, data: &[u8], width: u32, height: u32) -> wgpu::Texture {
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        let t = self.device.create_texture(&wgpu::TextureDescriptor { label: Some("image"), size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage, view_formats: &[], texture_binding_view_dimension: None });
+        self.queue.write_texture(t.as_image_copy(), data, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) }, size);
+        t
+    }
     pub(crate) fn sampler(&self, t: &Texture) -> &wgpu::Sampler {
         match (t.smooth, t.repeat) {
             (false, false) => &self.nearest,
@@ -196,7 +204,7 @@ impl Gpu {
         self.bind(layout, list)
     }
     /// Passe qui couvre toute l'image.
-    pub(crate) fn screen_pipeline(&self, name: &str, module: &wgpu::ShaderModule, entry: &str, format: wgpu::TextureFormat, layout: &wgpu::PipelineLayout) -> wgpu::RenderPipeline {
+    pub(crate) fn screen_pipeline(&self, name: &str, module: &wgpu::ShaderModule, entry: &str, target: impl Into<wgpu::ColorTargetState>, layout: &wgpu::PipelineLayout) -> wgpu::RenderPipeline {
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(name),
             layout: Some(layout),
@@ -204,7 +212,7 @@ impl Gpu {
             primitive: Default::default(),
             depth_stencil: None,
             multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState { module, entry_point: Some(entry), compilation_options: Default::default(), targets: &[Some(format.into())] }),
+            fragment: Some(wgpu::FragmentState { module, entry_point: Some(entry), compilation_options: Default::default(), targets: &[Some(target.into())] }),
             multiview_mask: None,
             cache: None,
         })
