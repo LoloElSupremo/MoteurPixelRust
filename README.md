@@ -61,7 +61,7 @@ déplacer la maison ou l'étang se fait là, en une ligne. Les couleurs du phare
 celles du jardin dans `textures.rs` et en tête de `house.rs`, `cube.rs`, etc.
 
 La sorcière du jardin est dans `garden/witch.rs` : couleurs, taille (`SIZE`), bouts de sa promenade
-(`DOOR`, `GATE`) et durées sont en tête du fichier. Pour la voir de près : vue `witch`.
+(`DOOR`, `GATE`), trajet du vol en balai (`FLIGHT`) et durées sont en tête du fichier. Pour la voir de près : vue `witch`.
 
 ### Ajouter un monde
 
