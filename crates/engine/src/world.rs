@@ -129,6 +129,9 @@ pub struct Tick {
     pub held: bool,
 }
 
+/// Durée de l'intro, en secondes.
+pub const INTRO: f64 = 6.0;
+
 /// L'intro : les choses jaillissent l'une après l'autre.
 pub struct Growth(pub f64);
 fn spring(t: f64) -> f64 {

@@ -163,16 +163,21 @@ impl Geo {
     }
     /// Contour plein étiré de z = 0 à z = `depth`, arêtes vives.
     pub fn extrude(outline: &[[f64; 2]], depth: f64) -> Geo {
-        let lid = Geo::shape(outline, &[]);
+        // même ordre de découpe que three.js : l'encre dépend du nombre de triangles à chaque coin
+        let back: Vec<[f64; 2]> = outline.iter().rev().copied().collect();
+        let mut index: Vec<u32> = vec![];
+        earcut::Earcut::new().earcut(back.iter().copied(), &[], &mut index);
+        let at = |i: u32| DVec3::new(back[i as usize][0], back[i as usize][1], 0.0);
         let mut v = vec![];
-        for t in lid.index.chunks_exact(3) {
-            let [a, b, c] = [t[0], t[1], t[2]].map(|i| d3(lid.pos[i as usize]));
+        for t in index.chunks_exact(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(at);
             let up = DVec3::new(0.0, 0.0, depth);
+            let (a, c) = if (b - a).cross(c - a).z < 0.0 { (c, a) } else { (a, c) };
             v.extend([c, b, a, a + up, b + up, c + up]);
         }
-        let n = lid.pos.len();
+        let n = outline.len();
         for i in 0..n {
-            let (a, b) = (d3(lid.pos[i]), d3(lid.pos[(i + 1) % n]));
+            let [a, b] = [outline[i], outline[(i + 1) % n]].map(|p| DVec3::new(p[0], p[1], 0.0));
             let up = DVec3::new(0.0, 0.0, depth);
             v.extend([a, b, a + up, b, b + up, a + up]);
         }

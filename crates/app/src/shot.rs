@@ -26,11 +26,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut view = View::new();
     view.look_at(world.stage.drawn());
     view.resize(w, h, 1.0);
-    let steps = 60;
-    for i in 0..=steps {
-        let at = time - (steps - i) as f64 * 0.05;
+    // une image pendant l'intro : certaines choses s'arrêtent avec elle
+    world.update(Tick { time: 40.4, dt: 0.0, age: 5.9, bob: 0.0, yaw: 0.0, held: true });
+    // `EVENT=n` : déclenche le grand événement n images avant la capture
+    let event: Option<i32> = std::env::var("EVENT").ok().and_then(|n| n.parse().ok());
+    if event.is_some() {
+        world.life.event();
+    }
+    for i in (0..event.unwrap_or(60)).rev() {
         world.stage.scene.at(world.stage.root, 0.0, 0.0, 0.0);
-        world.update(Tick { time: at + 40.0, dt: 0.05, age: 20.0, bob: 0.0, yaw: view.now.yaw, held: true });
+        world.update(Tick { time: time - i as f64 * 0.05 + 40.0, dt: 0.05, age: 20.0, bob: 0.0, yaw: view.now.yaw, held: true });
     }
     for s in shots {
         let (name, v) = s.split_once(':').unwrap_or((s, ""));

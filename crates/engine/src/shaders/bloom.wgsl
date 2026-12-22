@@ -6,8 +6,7 @@ struct Bloom { params: vec4f }   // passe claire : seuil ; flou : direction × t
 
 @fragment fn bright(v: Screen) -> @location(0) vec4f {
   let size = vec2f(textureDimensions(src));
-  let c = textureLoad(src, vec2u(clamp(floor(clamp(v.uv, vec2f(0.0), vec2f(1.0)) * size), vec2f(0.0), size - 1.0)), 0);
-  let rgb = select(c.rgb / c.w, vec3f(0.0), c.w == 0.0);
-  let k = smoothstep(B.params.x, B.params.x + 0.01, dot(rgb, vec3f(0.2126, 0.7152, 0.0722)));
-  return mix(vec4f(0.0), vec4f(rgb, c.w), k);
+  let t = textureLoad(src, vec2u(clamp(floor(clamp(v.uv, vec2f(0.0), vec2f(1.0)) * size), vec2f(0.0), size - 1.0)), 0);
+  let c = select(vec4f(0.0), min(t, vec4f(65504.0)), t > vec4f(0.0));
+  return c * smoothstep(B.params.x, B.params.x + 0.01, dot(c.rgb, vec3f(0.2126, 0.7152, 0.0722)));
 }
