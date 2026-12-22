@@ -39,7 +39,7 @@ impl Sun {
     }
     pub fn new(stage: Option<&Stage>, camera: &Camera) -> Self {
         let (dir, view, proj, map, bias, normal_bias, half) = match stage.and_then(|s| s.drawn().map(|st| (s, st))) {
-            Some((stage, st)) => {
+            Some((stage, st)) if stage.zone.is_none() => {
                 // il flotte avec le bloc, sinon les marches de la carte d'ombre rampent dessus
                 let dir = st.sun_dir();
                 let root = &stage.scene[stage.root];
@@ -49,11 +49,12 @@ impl Sun {
                 let half = 13.0 * st.wide;
                 (dir, look(from, place.transform_point3(to)), ortho(half, half, 1.0, 70.0), 3072, -0.0012, 0.035, half)
             }
-            None if stage.is_some_and(|s| s.zone.is_some()) => {
+            drawn if stage.is_some_and(|s| s.zone.is_some()) => {
                 // la carte suit le regard, par texels entiers : le bord des ombres ne grouille pas
                 const MAP: u32 = 4096;
-                let dir = block_sun();
-                let ground = camera.half[0].hypot(camera.half[1] / camera.dir.y.max(0.2));
+                // la perspective montre plus de sol au loin
+                let (dir, more) = drawn.map_or((block_sun(), 1.0), |(_, st)| (st.sun_dir(), 1.15));
+                let ground = camera.half[0].hypot(camera.half[1] / camera.dir.y.max(0.2)) * more;
                 let whole = stage.and_then(|s| s.zone).unwrap_or(0.0) * 1.42 + 3.0;
                 let half = [12.0, 17.0, 24.0, 34.0].into_iter().find(|h| *h > ground + 1.5).unwrap_or(whole).min(whole);
                 let texel = half * 2.0 / MAP as f64;
@@ -64,7 +65,7 @@ impl Sun {
                 let soft = (half / 17.0).max(1.0);
                 (dir, look(to + dir * 100.0, to), ortho(half, half, 1.0, 200.0), MAP, -0.03 * soft / 199.0, 0.03 * soft, half)
             }
-            None => {
+            _ => {
                 let dir = block_sun();
                 let to = DVec3::new(0.0, -0.5, 0.0);
                 (dir, look(to + dir * 25.0, to), ortho(10.0, 10.0, 1.0, 50.0), 2048, -0.0006, 0.03, 10.0)
@@ -123,12 +124,14 @@ pub fn frame(stage: Option<&Stage>, shot: &Shot, sun: &Sun, w: u32, h: u32) -> (
         let k = n as f64;
         let flicker = 1.0 + (shot.time * 7.0 + k * 2.0).sin() * 0.035 + (shot.time * 2.3 + k).sin() * 0.06;
         lamps[i] = match drawn {
-            Some(_) => LampData { at, color: c4(l.color, 1.0, l.power * shot.lamps) },
+            Some(_) => LampData { at, color: c4(l.color, 1.0, l.power * shot.lamps * near) },
             None => LampData { at, color: c4(l.color, l.power * clamp((shot.age - 2.2) / 0.8, 0.0, 1.0) * shot.lamps * flicker * near, 0.0) },
         };
     }
     // l'encre s'affine quand on approche
-    let px = drawn.map_or(c.px, |st| st.ink / c.zoom.max(0.8).powf(0.6));
+    // dans une grande zone, il épaissit aussi de loin
+    let least = if stage.is_some_and(|s| s.zone.is_some()) { 0.4 } else { 0.8 };
+    let px = drawn.map_or(c.px, |st| st.ink / c.zoom.max(least).powf(0.6));
     let half_x = if drawn.is_some() { c.yaw } else { c.half[0] };
     let f = FrameData {
         view: c.view.as_mat4(),

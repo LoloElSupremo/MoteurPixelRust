@@ -1,14 +1,16 @@
 //! Les mondes. Pour en ajouter un : copier [`template`], puis l'inscrire dans [`WORLDS`].
 
+pub mod desert;
 pub mod garden;
 pub mod lighthouse;
 pub mod plains;
 pub mod template;
+pub mod zone;
 
 use pixel_engine::world::Meta;
 
 /// Dans l'ordre du menu.
-pub const WORLDS: &[Meta] = &[lighthouse::META, garden::META, plains::META];
+pub const WORLDS: &[Meta] = &[lighthouse::META, garden::META, plains::META, desert::META];
 
 /// Retrouve un monde, le modèle compris.
 pub fn find(id: &str) -> Option<&'static Meta> {
@@ -51,6 +53,10 @@ mod tests {
     #[test]
     fn plains_lives() {
         live("plains");
+    }
+    #[test]
+    fn desert_lives() {
+        live("desert");
     }
     #[test]
     fn template_lives() {

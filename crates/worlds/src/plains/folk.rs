@@ -2,8 +2,9 @@
 
 use super::kit::{sized, upright, Kit, GOLD, IRON, SIDES, STONE, WOOD, WOOD_L};
 use super::layout::*;
-use super::walk::{floor, Ground};
+use super::walk::floor;
 use crate::garden::witch::{Figure, Pose};
+use crate::zone::{turn, Ground, Walker};
 use pixel_engine::color::glow_color;
 use pixel_engine::geometry::Geo;
 use pixel_engine::glam::DVec3;
@@ -11,30 +12,14 @@ use pixel_engine::pixel::builder::{o, rot, seg, Builder, Opts};
 use pixel_engine::pixel::Look;
 use pixel_engine::scene::{NodeId, Scene};
 
-/// Tourne de `a` vers `b` par le plus court chemin.
-fn turn(a: f64, b: f64, k: f64) -> f64 {
-    let d = (b - a + PI).rem_euclid(PI * 2.0) - PI;
-    a + d * k
-}
-
 // ------------------------------------------------------------------ héros
 
 /// La sorcière du jardin, partie à l'aventure.
 pub struct Hero {
     fig: Figure,
     marker: NodeId,
-    pub at: [f64; 2],
-    y: f64,
-    yaw: f64,
-    /// Étapes qu'il lui reste.
-    path: Vec<[f64; 2]>,
-    /// Direction tenue au clavier.
-    pub keys: [f64; 2],
-    speed: f64,
-    step: f64,
-    aim: ([f64; 2], f64),
+    pub walker: Walker,
 }
-const PACE: f64 = 3.3;
 
 impl Hero {
     pub fn new(look: &mut Look, scene: &mut Scene, root: NodeId) -> Self {
@@ -46,70 +31,19 @@ impl Hero {
         }
         let marker = b.build(look, scene, root, "repère");
         scene[marker].visible = false;
-        Self { fig, marker, at: START, y: floor(START[0], START[1]), yaw: -2.0, path: vec![], keys: [0.0; 2], speed: 0.0, step: 0.0, aim: (START, 9.0) }
-    }
-    /// Les pieds, à la hauteur du sol.
-    pub fn feet(&self) -> DVec3 {
-        DVec3::new(self.at[0], self.y, self.at[1])
-    }
-    pub fn go(&mut self, ground: &Ground, to: [f64; 2]) {
-        if let Some(path) = ground.path(self.at, to) {
-            self.aim = (*path.last().unwrap_or(&self.at), 0.0);
-            self.path = path;
-        }
+        Self { fig, marker, walker: Walker::new(START, floor(START[0], START[1]), -2.0) }
     }
     pub fn update(&mut self, s: &mut Scene, ground: &Ground, time: f64, dt: f64, age: f64) {
-        let dt = dt.min(0.1);
-        let held = self.keys[0].hypot(self.keys[1]);
-        if held > 0.1 {
-            self.path.clear();
-        }
-        // elle s'élance et s'arrête en douceur
-        let going = held > 0.1 || !self.path.is_empty();
-        self.speed += ((if going { PACE } else { 0.0 }) - self.speed) * (1.0 - (-14.0 * dt).exp());
-        let mut left = self.speed * dt;
-        let was = self.at;
-        if held > 0.1 {
-            let [dx, dz] = self.keys.map(|k| k / held * left);
-            // contre un obstacle, elle glisse le long
-            for [a, b] in [[dx, dz], [dx, 0.0], [0.0, dz]] {
-                let to = [self.at[0] + a, self.at[1] + b];
-                if ground.free(to[0], to[1]) {
-                    self.at = to;
-                    break;
-                }
-            }
-        } else {
-            while let (Some(&to), true) = (self.path.first(), left > 0.0) {
-                let d = (to[0] - self.at[0]).hypot(to[1] - self.at[1]);
-                if d <= left {
-                    self.at = to;
-                    self.path.remove(0);
-                    left -= d;
-                } else {
-                    self.at = [0, 1].map(|i| self.at[i] + (to[i] - self.at[i]) / d * left);
-                    left = 0.0;
-                }
-            }
-        }
-        let (dx, dz) = (self.at[0] - was[0], self.at[1] - was[1]);
-        let gone = dx.hypot(dz);
-        if gone > 1e-5 {
-            self.yaw = turn(self.yaw, dx.atan2(dz), 1.0 - (-12.0 * dt).exp());
-        }
-        self.step += gone * 4.4;
-        self.y += (floor(self.at[0], self.at[1]) - self.y) * (1.0 - (-18.0 * dt).exp());
-        let walk = if dt > 0.0 { clamp01(gone / dt / PACE) } else { 0.0 };
-
-        let node = self.fig.root;
+        self.walker.update(ground, dt);
+        let w = &self.walker;
+        let (node, p) = (self.fig.root, w.feet());
         s[node].visible = age > 2.6;
-        s.at(node, self.at[0], self.y + 0.03, self.at[1]).turn(node, 0.0, self.yaw, 0.0);
+        s.at(node, p.x, p.y + 0.03, p.z).turn(node, 0.0, w.yaw, 0.0);
         s[node].scale = DVec3::splat(clamp((age - 2.6) / 0.5, 0.001, 1.0));
-        self.fig.pose(s, &Pose { time, step: self.step, walk, ..Default::default() });
+        self.fig.pose(s, &Pose { time, step: w.step, walk: w.walk, ..Default::default() });
 
         // le repère se referme là où l'on a cliqué
-        self.aim.1 += dt;
-        let (at, t) = self.aim;
+        let (at, t) = w.aim;
         s[self.marker].visible = t < 0.55;
         s.at(self.marker, at[0], floor(at[0], at[1]) + 0.08, at[1]).turn(self.marker, 0.0, t * 2.0, 0.0);
         s[self.marker].scale = DVec3::splat(1.35 - t * 1.6);

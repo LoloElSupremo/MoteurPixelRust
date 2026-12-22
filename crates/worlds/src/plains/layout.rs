@@ -14,12 +14,11 @@
 //!                          entrée
 //! ```
 
+pub use crate::zone::{line_d, Field, CELL, R};
 pub use pixel_engine::math::*;
 use pixel_engine::geometry::spline;
 use std::sync::LazyLock;
 
-/// Demi-largeur de la zone.
-pub const R: f64 = 28.0;
 pub const WATER_Y: f64 = -0.34;
 /// Hauteur du plateau de l'arène.
 pub const RISE: f64 = 2.7;
@@ -119,52 +118,6 @@ pub fn deck(x: f64, z: f64) -> Option<f64> {
     [&BRIDGE, &PIER, &FORD].into_iter().find_map(|d| d.at(x, z))
 }
 
-/// Une valeur relevée partout sur une grille, lue entre les points : distances et relief ne se calculent qu'une fois.
-pub struct Field(Vec<f32>);
-/// Pas de la grille ; c'est aussi celui du maillage du sol.
-pub const CELL: f64 = 0.2;
-const N: usize = 281;
-impl Field {
-    pub fn new(f: impl Fn(f64, f64) -> f64) -> Self {
-        let p = |i: usize| i as f64 * CELL - R;
-        Self((0..N * N).map(|i| f(p(i % N), p(i / N)) as f32).collect())
-    }
-    pub fn at(&self, x: f64, z: f64) -> f64 {
-        let on = |v: f64| clamp((v + R) / CELL, 0.0, (N - 1) as f64 - 1e-6);
-        let (u, v) = (on(x), on(z));
-        let (i, j) = (u as usize, v as usize);
-        let (fu, fv) = (u - i as f64, v - j as f64);
-        let q = |i: usize, j: usize| self.0[j * N + i] as f64;
-        // mêmes deux triangles que le maillage du sol
-        if fu + fv < 1.0 {
-            q(i, j) + (q(i + 1, j) - q(i, j)) * fu + (q(i, j + 1) - q(i, j)) * fv
-        } else {
-            q(i + 1, j + 1) + (q(i, j + 1) - q(i + 1, j + 1)) * (1.0 - fu) + (q(i + 1, j) - q(i + 1, j + 1)) * (1.0 - fv)
-        }
-    }
-    /// Ajoute une valeur autour d'un point, de plein effet au milieu à rien à `r`.
-    pub fn splat(&mut self, x: f64, z: f64, r: f64, k: f64) {
-        let on = |v: f64| (clamp((v + R) / CELL, 0.0, (N - 1) as f64)) as usize;
-        for j in on(z - r)..=on(z + r) {
-            for i in on(x - r)..=on(x + r) {
-                let d = (i as f64 * CELL - R - x).hypot(j as f64 * CELL - R - z);
-                self.0[j * N + i] += (k * smooth(r, r * 0.3, d)) as f32;
-            }
-        }
-    }
-}
-
-/// Distance à une ligne brisée.
-fn line_d(line: &[[f64; 2]], x: f64, z: f64) -> f64 {
-    let mut best = f64::INFINITY;
-    for w in line.windows(2) {
-        let ([ax, az], [bx, bz]) = (w[0], w[1]);
-        let (dx, dz) = (bx - ax, bz - az);
-        let t = clamp01(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz));
-        best = best.min((x - ax - dx * t).hypot(z - az - dz * t));
-    }
-    best
-}
 static ROAD: LazyLock<Field> = LazyLock::new(|| {
     let lines: Vec<_> = ROADS.iter().map(|(p, half)| (spline(p, p.len() * 6), half)).collect();
     Field::new(|x, z| lines.iter().map(|(l, half)| line_d(l, x, z) - *half).fold(f64::INFINITY, f64::min))

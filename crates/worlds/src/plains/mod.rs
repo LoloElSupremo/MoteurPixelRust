@@ -15,6 +15,7 @@ mod textures;
 mod walk;
 
 use crate::garden::textures as garden;
+use crate::zone::Ground;
 use folk::{Folk, Hero};
 use kit::{Chest, Kit, Waypoint};
 use layout::*;
@@ -24,7 +25,6 @@ use pixel_engine::pixel::foliage::{grass, Grass, Leaves, Sprites, GRASS_TONE};
 use pixel_engine::pixel::Look as Materials;
 use pixel_engine::scene::NodeId;
 use pixel_engine::world::{Growth, Life, Light, Look, Meta, Solid, Stage, Tick, World};
-use walk::Ground;
 
 const YAW: f64 = PI / 4.0;
 pub const META: Meta = Meta {
@@ -131,7 +131,7 @@ fn build() -> World {
 
     let fresh = |v: Vec<Chest>| v.into_iter().map(|c| (c, 0.0)).collect();
     let life = Plains {
-        ground: Ground::new(&blocks),
+        ground: walk::ground(&blocks),
         hero,
         folk,
         slab,
@@ -163,7 +163,7 @@ impl Life for Plains {
         let s = &mut stage.scene;
         let time = t.time;
         self.hero.update(s, &self.ground, time, t.dt, t.age);
-        let at = self.hero.at;
+        let at = self.hero.walker.at;
         self.folk.update(s, &self.ground, at, time, t.dt);
 
         // le héros ouvre les coffres et éveille les bornes en s'approchant
@@ -199,15 +199,15 @@ impl Life for Plains {
     }
 
     fn hero(&self) -> Option<DVec3> {
-        Some(self.hero.feet())
+        Some(self.hero.walker.feet())
     }
     fn go(&mut self, origin: DVec3, dir: DVec3) {
-        if let Some(to) = walk::hit(origin, dir) {
-            self.hero.go(&self.ground, to);
+        if let Some(to) = self.ground.hit(origin, dir) {
+            self.hero.walker.go(&self.ground, to);
         }
     }
     fn walk(&mut self, dir: [f64; 2]) {
-        self.hero.keys = dir;
+        self.hero.walker.keys = dir;
     }
 }
 

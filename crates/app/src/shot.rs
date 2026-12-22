@@ -57,6 +57,15 @@ pub fn world(args: &[String]) -> Result<(), String> {
     view.resize(w, h, 1.0);
     // une image pendant l'intro : certaines choses s'arrêtent avec elle
     world.update(Tick { time: 40.2, dt: 0.0, age: 5.9, bob: 0.0, yaw: 0.0, held: true });
+    // `HERO=x,z` : le héros s'y rend d'abord, comme si l'on avait cliqué là
+    let hero: Option<Vec<f64>> = std::env::var("HERO").ok().and_then(|p| p.split(',').map(|v| v.parse().ok()).collect());
+    if let Some([x, z]) = hero.as_deref() {
+        world.stage.scene.at(world.stage.root, 0.0, 0.0, 0.0);
+        world.life.go(DVec3::new(*x, 40.0, *z), DVec3::NEG_Y);
+        for i in 0..900 {
+            world.update(Tick { time: i as f64 * 0.05, dt: 0.05, age: 20.0, bob: 0.0, yaw: view.now.yaw, held: true });
+        }
+    }
     // `EVENT=n` : déclenche le grand événement n images avant la capture
     let event: Option<i32> = std::env::var("EVENT").ok().and_then(|n| n.parse().ok());
     if event.is_some() {

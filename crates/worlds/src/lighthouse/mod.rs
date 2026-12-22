@@ -52,9 +52,10 @@ fn build() -> World {
         height: &height,
         caves: &caves::CAVES,
         layers: ["#e6be88", "#cf9270", "#94748a", "#5d5984"],
-        lawn: &|x, z, y| {
+        lawn: Some(&|x, z, y| {
             if y < 0.16 { c::WET } else if y < 0.62 { c::SAND } else if y < 1.15 { c::ROCK } else if (x * 3.0 + z * 5.0).sin() > 0.0 { c::GRASS } else { c::GRASS2 }
-        },
+        }),
+        fine: 170,
         turf: &[],
         vine: &[c::GRASS2, c::GRASS, "#a9cc7c"],
         tone: Tone {

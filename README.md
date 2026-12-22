@@ -4,7 +4,8 @@ Un moteur 3D natif en Rust (wgpu, WGSL, winit) qui refait à l'identique le rend
 [pixel-worlds](https://github.com/aimrdy/pixel-worlds), écrit à l'origine en JavaScript avec Three.js.
 
 Les deux mondes d'essai y sont : **Cottage Garden** (pixel art) et **Whale Bay** (dessiné, contours à l'encre).
-S'y ajoute **Windmill Plains**, une grande plaine à parcourir à pied, dans le style du jardin et bâtie comme une zone d'ARPG.
+S'y ajoute **Windmill Plains**, une grande plaine à parcourir à pied, dans le style du jardin et bâtie comme une zone d'ARPG,
+et **Scorpion Sands**, un désert de même taille, dessiné comme le phare.
 Textures, bâtiments, plantes et animaux sont fabriqués par le code : il n'y a aucun fichier d'image à charger.
 
 À gauche l'original, à droite ce moteur :
@@ -12,15 +13,16 @@ Textures, bâtiments, plantes et animaux sont fabriqués par le code : il n'y a 
 ![Cottage Garden](docs/comparaison-jardin.png)
 ![Whale Bay](docs/comparaison-phare.png)
 
-Windmill Plains, qui n'existe que dans ce moteur :
+Windmill Plains et Scorpion Sands, qui n'existent que dans ce moteur :
 
 ![Windmill Plains](docs/plaine.webp)
+![Scorpion Sands](docs/desert.webp)
 
 ## Lancer
 
 ```sh
 cargo run --release                  # le menu
-cargo run --release -- lighthouse    # directement un monde (ou garden, plains)
+cargo run --release -- lighthouse    # directement un monde (ou garden, plains, desert)
 ```
 
 Il faut un Rust récent (essayé avec 1.97) et une carte graphique Vulkan, DirectX 12 ou Metal. Sous Linux avec X11 :
@@ -30,11 +32,11 @@ Il faut un Rust récent (essayé avec 1.97) et une carte graphique Vulkan, Direc
 |---|---|
 | glisser | tourner autour du bloc, avec élan |
 | molette, pincement | zoomer vers le pointeur |
-| clic | dans la plaine : y aller à pied |
-| ZQSD (WASD) | dans la plaine : marcher |
+| clic | dans la plaine et le désert : y aller à pied |
+| ZQSD (WASD) | dans la plaine et le désert : marcher |
 | flèches | tourner par petits pas, ou choisir une carte du menu |
 | Entrée | ouvrir la carte choisie |
-| E | déclencher le grand événement (la baleine) |
+| E | déclencher le grand événement (la baleine, le ver des sables) |
 | Échap | revenir au menu |
 | F11 | plein écran |
 
@@ -55,7 +57,8 @@ crates/engine   le moteur ; ne connaît aucun monde
   render/         passes de rendu : ombres, scène, halo, finition
   shaders/        les shaders WGSL
 crates/worlds   les mondes, un dossier chacun
-  garden/  lighthouse/  plains/  template/
+  garden/  lighthouse/  plains/  desert/  template/
+  zone.rs         ce que partagent les grandes zones : distances, obstacles, chemins, marche
 crates/app      la fenêtre
   visit.rs        monde ouvert, intro, gestes
   menu.rs         galerie
@@ -90,15 +93,38 @@ C'est un décor vivant, pas encore un jeu : ni combat, ni butin, ni passage vers
 `plains/layout.rs` tient le plan : lieux, routes, rivière, relief. Déplacer un point de route ou un lieu y suffit,
 le terrain, la forêt, l'herbe et la marche suivent ; les tests disent si la route tombe à l'eau ou si un lieu
 n'est plus accessible. Ensuite `places.rs` bâtit les lieux avec l'atelier de `kit.rs`, `folk.rs` les habitants,
-`flora.rs` la végétation et `walk.rs` cherche les chemins.
+`flora.rs` la végétation, et `walk.rs` dit où l'on peut marcher (la recherche de chemin est dans `zone.rs`).
+
+### Le désert
+
+Même taille que la plaine, même principe : une piste mène du camp à la pyramide, le reste est en détours.
+Même trait que Whale Bay : aplats, ombres nettes, contours à l'encre.
+
+| Lieu | Ce qu'on y trouve |
+|---|---|
+| camp de la caravane | tentes, feu, épices, panneau de quêtes, dromadaires, borne de voyage |
+| oasis | palmiers, ponton, flamants, kiosque et coffre caché |
+| ville fortifiée | maisons de terre crue, dômes, minaret, fontaine, étals, borne |
+| navire échoué, nid aux scarabées | au sud de la piste ; un coffre chacun, une idole d'or |
+| ossements, arche, mer de dunes | la boucle de l'ouest ; le ver des sables y bondit |
+| carrefour | la chatte de pierre, poteau indicateur, borne |
+| convoi perdu, défilé, tombeau | la boucle de l'est ; une façade taillée dans la mesa |
+| phare du désert | sur sa butte, le cousin de celui de Whale Bay |
+| pillards, colosse | au nord ; une cage, une tête et une main sorties du sable |
+| allée des sphinx, arène, pyramide | l'escalier, une reine scorpion qui se dresse quand on approche, et le portail |
+
+Comme la plaine, c'est un décor vivant et pas encore un jeu. Les fichiers portent les mêmes noms et jouent les mêmes rôles :
+`desert/layout.rs` tient le plan, les couleurs et le style, `places.rs` les lieux, `folk.rs` les habitants, le scorpion et le ver.
+Pour voir l'arène éveillée : `HERO=-13.4,-13.4 cargo run --release -- --screenshot desert shots 960x800 arena`.
 
 Tout monde peut devenir une zone : `stage.zone = Some(demi_largeur)`, puis `hero`, `go` et `walk` de `Life`.
+Cela vaut pour les deux rendus, pixel et dessiné.
 
 ### Ajouter un monde
 
-1. Copier `crates/worlds/src/template` sous un nouveau nom (par exemple `desert`).
+1. Copier `crates/worlds/src/template` sous un nouveau nom (par exemple `glacier`).
 2. Dans son `mod.rs`, changer `id`, `name` et `tint`.
-3. Dans `crates/worlds/src/lib.rs`, ajouter `pub mod desert;` et `desert::META` dans `WORLDS`.
+3. Dans `crates/worlds/src/lib.rs`, ajouter `pub mod glacier;` et `glacier::META` dans `WORLDS`.
 
 Le menu fabrique la vignette tout seul. Pour voir le modèle tel quel :
 `cargo run --release -- --screenshot template shots 960x800 centre`.
@@ -134,7 +160,7 @@ Différences voulues :
 ## Vérifier
 
 `cargo test` compare les fonctions de hasard et de bruit aux valeurs de l'original, puis fait vivre
-chaque monde pendant une minute.
+chaque monde pendant une minute, et envoie le héros à pied dans chaque lieu de la plaine et du désert.
 
 ## Crédits
 

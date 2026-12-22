@@ -17,6 +17,7 @@ const HELP: &str = "Usage :
 
   --calme : sans intro ni flottement
 Variables : T=10 (seconde de la capture), EVENT=70 (images depuis le grand événement),
+  HERO=x,z (où envoyer le héros avant la capture),
   RUST_LOG=info, WGPU_BACKEND=vulkan|dx12|metal, PIXEL_SHADERS=<dossier de shaders à essayer>";
 
 fn run(args: &[String]) -> Result<(), String> {

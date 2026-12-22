@@ -61,21 +61,21 @@ const FLIGHT: [[f64; 3]; 15] = [
 /// Étincelles laissées derrière le balai.
 const TRAIL: usize = 18;
 
-const HIP: f64 = 0.34;
-const SHOULDER: [f64; 3] = [0.15, 0.8, 0.0];
+pub const HIP: f64 = 0.34;
+pub const SHOULDER: [f64; 3] = [0.15, 0.8, 0.0];
 
 /// La figurine : elle sait se tenir, marcher, balayer, saluer et voler, mais pas où aller.
 pub struct Figure {
     pub root: NodeId,
-    body: NodeId,
-    head: NodeId,
-    lids: NodeId,
-    tip: NodeId,
-    cloak: NodeId,
-    broom: NodeId,
-    legs: [NodeId; 2],
+    pub body: NodeId,
+    pub head: NodeId,
+    pub lids: NodeId,
+    pub tip: NodeId,
+    pub cloak: NodeId,
+    pub broom: NodeId,
+    pub legs: [NodeId; 2],
     /// Gauche (qui salue), puis droite.
-    arms: [NodeId; 2],
+    pub arms: [NodeId; 2],
 }
 /// Ce que fait la figurine ; chaque geste va de 0 à 1.
 #[derive(Clone, Copy, Default)]

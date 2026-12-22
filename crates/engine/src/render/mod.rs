@@ -222,6 +222,7 @@ impl Renderer {
     pub fn draw(&mut self, stage: Option<&Stage>, shot: &Shot, w: u32, h: u32) -> wgpu::Texture {
         let style = stage.and_then(Stage::drawn);
         let drawn = style.is_some();
+        let zone = stage.is_some_and(|s| s.zone.is_some());
         let start = prelude(stage);
         let world = hash(&start);
 
@@ -238,6 +239,9 @@ impl Renderer {
         let (mut solid, mut clear, mut casting) = (vec![], vec![], vec![]);
         let (eye, light_eye) = (shot.camera.view, sun.eye());
         let light_half = [sun.half; 2];
+        // en perspective, ce qui est loin tient dans moins de place
+        let away = shot.camera.position.distance(shot.camera.focus);
+        let eye_half = |z: f64| shot.camera.half.map(|h| if drawn { h * (-z / away).max(0.0) } else { h });
         if let Some(stage) = stage {
             let matrices = stage.scene.world();
             for (i, m) in matrices.iter().enumerate() {
@@ -254,17 +258,20 @@ impl Renderer {
                 for mesh in &node.meshes {
                     let item = || Item { mesh, node: NodeId(i), object, z };
                     // ce qui a une étendue connue n'est dessiné que s'il se voit, lui ou son ombre
-                    let seen = |view: &glam::DMat4, half: [f64; 2]| {
-                        drawn || mesh.bounds.is_none_or(|(c, r)| {
+                    let seen = |view: &glam::DMat4, half: &dyn Fn(f64) -> [f64; 2]| {
+                        (drawn && !zone) || mesh.bounds.is_none_or(|(c, r)| {
                             let p = view.transform_point3(m.transform_point3(c));
                             let r = r * m.x_axis.length().max(m.y_axis.length()).max(m.z_axis.length());
+                            let half = half(p.z);
+                            // le bord oblique d'une vue en perspective laisse dépasser un peu plus
+                            let r = if drawn { r * 1.1 } else { r };
                             p.x.abs() < half[0] + r && p.y.abs() < half[1] + r
                         })
                     };
-                    if mesh.cast_shadow && seen(&light_eye, light_half) {
+                    if mesh.cast_shadow && seen(&light_eye, &|_| light_half) {
                         casting.push(item());
                     }
-                    if !seen(&eye, shot.camera.half) {
+                    if !seen(&eye, &eye_half) {
                         continue;
                     }
                     if mesh.material.blend == Blend::Opaque { solid.push(item()) } else { clear.push(item()) }

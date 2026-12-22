@@ -37,8 +37,10 @@ pub struct Block<'a> {
     pub caves: &'a [Cave],
     /// Quatre couleurs de terre, de haut en bas.
     pub layers: [&'static str; 4],
-    /// Couleur du sol selon x, z et la hauteur.
-    pub lawn: &'a dyn Fn(f64, f64, f64) -> &'static str,
+    /// Couleur du sol selon x, z et la hauteur. `None` : le monde fait lui-même son sol.
+    pub lawn: Option<&'a dyn Fn(f64, f64, f64) -> &'static str>,
+    /// Mailles le long d'un côté de la paroi.
+    pub fine: usize,
     /// Couleurs de ce qui pend sur le bord ; vide pour un bloc sans herbe.
     pub turf: &'a [&'static str],
     /// Tige, puis feuilles.
@@ -69,17 +71,19 @@ pub fn block(a: Block) -> BlockParts {
     let mut b = Builder::new();
     let k_: Vec<Color> = a.layers.iter().map(|c| Color::from(*c)).collect();
 
-    let mut g = Geo::plane(s_ * 2.0, s_ * 2.0, 190, 190);
-    g.transform(&DMat4::from_rotation_x(-PI / 2.0));
-    let mut paint = vec![];
-    for p in &mut g.pos {
-        let [x, z] = inside(p[0] as f64, p[2] as f64, s_);
-        let y = height(x, z);
-        *p = [x as f32, y as f32, z as f32];
-        paint.push(Color::from((a.lawn)(x, z, y)));
+    if let Some(lawn) = a.lawn {
+        let mut g = Geo::plane(s_ * 2.0, s_ * 2.0, 190, 190);
+        g.transform(&DMat4::from_rotation_x(-PI / 2.0));
+        let mut paint = vec![];
+        for p in &mut g.pos {
+            let [x, z] = inside(p[0] as f64, p[2] as f64, s_);
+            let y = height(x, z);
+            *p = [x as f32, y as f32, z as f32];
+            paint.push(Color::from(lawn(x, z, y)));
+        }
+        g.compute_normals();
+        b.add(&g, "earth", "#ffffff", Opts { paint: Some(paint), ..ink(0.0) });
     }
-    g.compute_normals();
-    b.add(&g, "earth", "#ffffff", Opts { paint: Some(paint), ..ink(0.0) });
 
     let in_cave = |f: usize, s: f64, y: f64, m: f64| a.caves.iter().any(|c| c.f == f && (s - c.s).abs() < c.w + m && y > c.y - m && y < c.y + c.h + m);
     for f in 0..4 {
@@ -101,13 +105,13 @@ pub fn block(a: Block) -> BlockParts {
             }
         };
         // la paroi : des couches qui gonflent, comme de la pâte
-        const NX: usize = 170;
+        let nx = a.fine;
         const NY: usize = 56;
         let edges = [0.0, 0.17, 0.42, 0.7, 1.001];
         let (mut pos, mut col, mut gone) = (vec![], vec![], vec![]);
         for j in 0..=NY {
-            for i in 0..=NX {
-                let mut s = -s_ + (i as f64 / NX as f64) * s_ * 2.0;
+            for i in 0..=nx {
+                let mut s = -s_ + (i as f64 / nx as f64) * s_ * 2.0;
                 let mut y = lerp(top(s), -H, j as f64 / NY as f64);
                 let out = hole(s, y);
                 gone.push(out);
@@ -139,9 +143,9 @@ pub fn block(a: Block) -> BlockParts {
         }
         let mut index = vec![];
         for j in 0..NY {
-            for i in 0..NX {
-                let v = j * (NX + 1) + i;
-                let c = v + NX + 1;
+            for i in 0..nx {
+                let v = j * (nx + 1) + i;
+                let c = v + nx + 1;
                 for t in [[v, c, v + 1], [v + 1, c, c + 1]] {
                     if !t.iter().all(|v| gone[*v]) {
                         index.extend(t.map(|v| v as u32));

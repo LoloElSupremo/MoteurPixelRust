@@ -92,6 +92,10 @@ impl View {
             now: rest, to: rest, speed: [0.0; 2], focus: target, target, anchor: None, canvas: Canvas { w: 1, h: 1, px: 1.0 }, lens: None, half_h: 1.0, zone: None,
         }
     }
+    /// Largeur vue au zoom 1, par rapport à un bloc ordinaire. Une grande zone ne se voit pas d'un coup.
+    fn wide(&self) -> f64 {
+        self.lens.filter(|_| self.zone.is_none()).map_or(1.0, |l| l.wide)
+    }
     /// Choisit l'objectif du monde regardé. À faire suivre d'un `resize`.
     pub fn look_at(&mut self, drawn: Option<&cel::Style>) {
         self.lens = drawn.map(|s| Lens { wide: s.wide, pitch: s.pitch });
@@ -140,13 +144,13 @@ impl View {
         let (w, h) = (w.max(1) as f64, h.max(1) as f64);
         let px = if self.lens.is_some() { (w.min(h) / 1800.0).max(1.0) } else { round(PIXEL * dpr).min(((w * 1.15).min(h) / LINES).floor()).max(1.0) };
         self.canvas = Canvas { w: (w / px).ceil() as u32, h: (h / px).ceil() as u32, px };
-        let (wide, room) = self.lens.map_or((VIEW, 1.0), |l| (WIDE * l.wide, 0.96));
+        let (wide, room) = self.lens.map_or((VIEW, 1.0), |_| (WIDE * self.wide(), 0.96));
         self.half_h = wide / 2.0 * (room / self.aspect()).max(1.0);
     }
     /// Cadrage libre, pour les vignettes : `unit` est la taille d'un pixel dans le monde.
     pub fn frame(&mut self, w: u32, h: u32, unit: f64) {
         self.canvas = Canvas { w, h, px: 1.0 };
-        self.half_h = h as f64 * unit * self.lens.map_or(1.0, |l| l.wide) / 2.0;
+        self.half_h = h as f64 * unit * self.wide() / 2.0;
     }
     fn aspect(&self) -> f64 {
         self.canvas.w as f64 / self.canvas.h as f64
@@ -208,9 +212,15 @@ impl View {
         let look = |position: DVec3| DMat4::from_cols(right.extend(0.0), up.extend(0.0), dir.extend(0.0), position.extend(1.0)).inverse();
         if self.lens.is_some() {
             let spread = (LENS * std::f64::consts::PI / 360.0).tan();
-            let position = self.focus + dir * (hh / spread);
-            let (near, far) = (4.0, 170.0);
-            let k = spread / zoom;
+            // devant un bloc, l'objectif se resserre ; dans une grande zone, la caméra s'approche
+            let (away, k, near, far) = match self.zone {
+                Some(r) => {
+                    let away = hh / spread / zoom;
+                    (away, spread, (away - r * 1.7).max(away * 0.2), away + r * 6.0)
+                }
+                None => (hh / spread, spread / zoom, 4.0, 170.0),
+            };
+            let position = self.focus + dir * away;
             let proj = DMat4::from_cols(
                 DVec4::new(1.0 / (k * aspect), 0.0, 0.0, 0.0),
                 DVec4::new(0.0, 1.0 / k, 0.0, 0.0),
@@ -295,6 +305,24 @@ mod tests {
                 let p = (c.proj * c.view).project_point3(o + d * 40.0);
                 assert!((p.x - x).abs() < 1e-9 && (p.y - y).abs() < 1e-9, "{p} au lieu de {x} {y}");
             }
+        }
+    }
+    /// Le zoom d'une grande zone dessinée garde la même image autour du héros, de loin comme de près.
+    #[test]
+    fn drawn_zone_keeps_its_scale() {
+        let style = cel::Style { size: 28.0, wide: 4.9, ..Default::default() };
+        let mut v = View::new();
+        v.look_at(Some(&style));
+        v.survey(Some(28.0));
+        v.resize(1200, 800, 1.0);
+        for zoom in [View::whole(28.0), 1.0, ZONE_NEAR] {
+            v.jump(Pose { yaw: 0.7, pitch: 0.5, zoom }, DVec3::new(20.0, 1.0, -20.0));
+            let c = v.camera(3.0, true);
+            let p = (c.proj * c.view).project_point3(v.focus + c.right * c.half[0]);
+            assert!((p.x - 1.0).abs() < 1e-9 && p.y.abs() < 1e-9 && (0.0..1.0).contains(&p.z), "{p}");
+            let (o, d, _) = v.ray(0.4, -0.7, 3.0, true);
+            let p = (c.proj * c.view).project_point3(o + d * o.distance(v.focus));
+            assert!((p.x - 0.4).abs() < 1e-9 && (p.y + 0.7).abs() < 1e-9, "{p}");
         }
     }
     #[test]

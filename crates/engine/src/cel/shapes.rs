@@ -5,7 +5,7 @@ use super::Look;
 use crate::color::Color;
 use crate::geometry::{between, euler, spline, CatmullRom, Geo};
 use crate::math::{lerp, noise, sign, Rng, PI};
-use crate::scene::{Mesh, NodeId, Scene, Stream};
+use crate::scene::{bounds, Mesh, NodeId, Scene, Stream};
 use glam::{DMat4, DQuat, DVec3};
 use std::collections::HashMap;
 
@@ -273,12 +273,14 @@ impl Builder {
         for (list, material, cast_shadow) in [(&self.body, &look.body, shadow), (&self.flame, &look.flame, false)] {
             if !list.is_empty() {
                 let (vertices, index) = join(list.iter());
-                scene.mesh(node, Mesh { material: material.clone(), vertices, index, instances: None, cast_shadow, order: 0, bounds: None });
+                let bounds = bounds(&vertices.data, vertices.stride(), 0.3);
+                scene.mesh(node, Mesh { material: material.clone(), vertices, index, instances: None, cast_shadow, order: 0, bounds });
             }
         }
         if self.body.iter().any(|p| p.ink) {
             let (vertices, index) = join(self.body.iter().filter(|p| p.ink));
-            scene.mesh(node, Mesh { material: look.outline.clone(), vertices, index, instances: None, cast_shadow: false, order: 0, bounds: None });
+            let bounds = bounds(&vertices.data, vertices.stride(), 0.3);
+            scene.mesh(node, Mesh { material: look.outline.clone(), vertices, index, instances: None, cast_shadow: false, order: 0, bounds });
         }
         if !self.halos.is_empty() {
             let data = self.halos.iter().flat_map(|(a, c)| a.map(|v| v as f32).into_iter().chain(c.f32())).collect();
