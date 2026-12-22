@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = ["crates/engine", "crates/worlds", "crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+pixel-engine = { path = "crates/engine" }
+pixel-worlds = { path = "crates/worlds" }
+wgpu = "31"
+winit = "0.30"
+glam = { version = "0.34", features = ["bytemuck"] }
+bytemuck = { version = "1", features = ["derive"] }
+earcut = "0.4"
+pollster = "1"
+image = { version = "0.25", default-features = false, features = ["png", "webp"] }
+ab_glyph = "0.2"
+env_logger = "0.11"
+log = "0.4"
+
+# La construction des mondes est du calcul pur : on l'optimise même en debug.
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+[profile.release]
+lto = "thin"

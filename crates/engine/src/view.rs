@@ -1,0 +1,220 @@
+//! La caméra : où elle est, comment elle glisse d'un point à l'autre, et ce qu'elle voit.
+
+use crate::cel;
+use crate::math::{clamp, lerp, round, H};
+use crate::studio::STUDIO;
+use glam::{DMat4, DVec3, DVec4};
+
+/// Unités du monde qui tiennent dans le petit côté de la vue.
+pub const VIEW: f64 = 17.6;
+/// Objectif des mondes dessinés.
+const LENS: f64 = 22.0;
+const WIDE: f64 = 19.2;
+/// Taille d'un pixel d'art en pixels CSS, et nombre minimal de lignes de l'image.
+const PIXEL: f64 = 2.0;
+const LINES: f64 = 300.0;
+
+const FRONT: f64 = std::f64::consts::FRAC_PI_4;
+const LO: f64 = 0.16;
+const HI: f64 = 1.25;
+const NEAR: f64 = 4.0;
+const FAR: f64 = 0.65;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pose {
+    pub yaw: f64,
+    pub pitch: f64,
+    pub zoom: f64,
+}
+
+/// Taille de l'image : `w` × `h` pixels d'art, chacun de `px` pixels d'écran.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Canvas {
+    pub w: u32,
+    pub h: u32,
+    pub px: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct View {
+    pub now: Pose,
+    pub to: Pose,
+    pub speed: [f64; 2],
+    /// Point autour duquel la caméra tourne.
+    pub focus: DVec3,
+    target: DVec3,
+    /// Le zoom garde ce point en place à l'écran.
+    pub anchor: Option<DVec3>,
+    pub canvas: Canvas,
+    lens: Option<Lens>,
+    half_h: f64,
+}
+#[derive(Clone, Copy, Debug)]
+struct Lens {
+    wide: f64,
+    pitch: f64,
+}
+
+/// Ce que le rendu a besoin de savoir de la caméra.
+#[derive(Clone, Copy, Debug)]
+pub struct Camera {
+    pub right: DVec3,
+    pub up: DVec3,
+    /// Du modèle vers la caméra.
+    pub dir: DVec3,
+    pub position: DVec3,
+    pub view: DMat4,
+    pub proj: DMat4,
+    /// Demi-largeur et demi-hauteur de ce qui est vu.
+    pub half: [f64; 2],
+    pub near: f64,
+    pub far: f64,
+    /// Taille d'un pixel d'art dans le monde.
+    pub px: f64,
+    pub yaw: f64,
+    pub zoom: f64,
+    /// Hauteur du sol du studio.
+    pub floor: f64,
+}
+
+impl View {
+    pub fn new() -> Self {
+        let rest = Pose { yaw: FRONT, pitch: 0.56, zoom: 1.0 };
+        let target = DVec3::new(0.0, -0.75, 0.0);
+        Self {
+            now: rest, to: rest, speed: [0.0; 2], focus: target, target, anchor: None, canvas: Canvas { w: 1, h: 1, px: 1.0 }, lens: None, half_h: 1.0,
+        }
+    }
+    /// Choisit l'objectif du monde regardé. À faire suivre d'un `resize`.
+    pub fn look_at(&mut self, drawn: Option<&cel::Style>) {
+        self.lens = drawn.map(|s| Lens { wide: s.wide, pitch: s.pitch });
+        self.target.y = drawn.map_or(-0.75, |s| s.middle);
+    }
+    /// Se place au repos, ou au départ de l'intro.
+    pub fn rest(&mut self, intro: bool) {
+        self.to = Pose { yaw: FRONT, pitch: self.lens.map_or(0.56, |l| l.pitch), zoom: 1.0 };
+        self.now = if intro { Pose { yaw: FRONT - 1.9, pitch: if self.lens.is_some() { 0.8 } else { 0.95 }, zoom: 0.72 } } else { self.to };
+        self.speed = [0.0; 2];
+        self.focus = self.target;
+        self.anchor = None;
+    }
+    /// Se place d'un coup.
+    pub fn jump(&mut self, p: Pose, focus: DVec3) {
+        (self.now, self.to, self.speed, self.focus, self.anchor) = (p, p, [0.0; 2], focus, None);
+    }
+    /// `w`, `h` : taille de la fenêtre en pixels ; `dpr` : pixels par pixel CSS.
+    pub fn resize(&mut self, w: u32, h: u32, dpr: f64) {
+        let (w, h) = (w.max(1) as f64, h.max(1) as f64);
+        let px = if self.lens.is_some() { (w.min(h) / 1800.0).max(1.0) } else { round(PIXEL * dpr).min(((w * 1.15).min(h) / LINES).floor()).max(1.0) };
+        self.canvas = Canvas { w: (w / px).ceil() as u32, h: (h / px).ceil() as u32, px };
+        let (wide, room) = self.lens.map_or((VIEW, 1.0), |l| (WIDE * l.wide, 0.96));
+        self.half_h = wide / 2.0 * (room / self.aspect()).max(1.0);
+    }
+    /// Cadrage libre, pour les vignettes : `unit` est la taille d'un pixel dans le monde.
+    pub fn frame(&mut self, w: u32, h: u32, unit: f64) {
+        self.canvas = Canvas { w, h, px: 1.0 };
+        self.half_h = h as f64 * unit * self.lens.map_or(1.0, |l| l.wide) / 2.0;
+    }
+    fn aspect(&self) -> f64 {
+        self.canvas.w as f64 / self.canvas.h as f64
+    }
+    /// Un pixel de la vue, en unités du monde.
+    fn unit(&self) -> f64 {
+        self.half_h * 2.0 / self.canvas.h as f64
+    }
+
+    pub fn drag(&mut self, dx: f64, dy: f64, dt: f64, window: f64) {
+        let k = 4.2 / window;
+        let (yaw, pitch) = (-dx * k, dy * k * 0.7);
+        self.to.yaw += yaw;
+        self.to.pitch += pitch;
+        self.speed = [clamp(lerp(self.speed[0], yaw / dt, 0.35), -4.5, 4.5), clamp(lerp(self.speed[1], pitch / dt, 0.35), -2.0, 2.0)];
+    }
+    pub fn zoom_by(&mut self, k: f64, anchor: impl FnOnce() -> DVec3) {
+        self.to.zoom = clamp(self.to.zoom * k, FAR, NEAR);
+        if k > 1.0 {
+            self.anchor = Some(anchor());
+        }
+    }
+    /// Fait glisser la vue. `held` : un doigt tient le bloc ; `age` : seconde de l'intro.
+    pub fn steer(&mut self, dt: f64, age: f64, held: bool) {
+        if held {
+            self.to.pitch = clamp(self.to.pitch, LO - 0.08, HI + 0.08);
+        } else {
+            self.to.yaw += self.speed[0] * dt;
+            self.to.pitch += self.speed[1] * dt;
+            self.speed = self.speed.map(|v| v * (-dt * 3.2).exp());
+            self.to.pitch = lerp(self.to.pitch, clamp(self.to.pitch, LO, HI), 1.0 - (-dt * 9.0).exp());
+        }
+        let ease = 1.0 - (-dt * if age < 3.0 && !held { 1.9 } else { 15.0 }).exp();
+        self.now.yaw += (self.to.yaw - self.now.yaw) * ease;
+        self.now.pitch += (self.to.pitch - self.now.pitch) * ease;
+        let was = self.now.zoom.max(1.0);
+        self.now.zoom += (self.to.zoom - self.now.zoom) * (1.0 - (-dt * if age < 3.0 { 2.2 } else { 10.0 }).exp());
+        let now = self.now.zoom.max(1.0);
+        if let (true, Some(a)) = (now > was, self.anchor) {
+            self.focus = (self.focus - a) * (was / now) + a;
+        } else if now < was {
+            self.focus = (self.focus - self.target) * ((now - 1.0) / (was - 1.0)) + self.target;
+        }
+    }
+
+    /// `hover` : le studio monte et descend sous un bloc pixel art, toujours par pixels entiers.
+    pub fn camera(&self, time: f64, hover: bool) -> Camera {
+        let Pose { yaw, pitch, zoom } = self.now;
+        let cp = pitch.cos();
+        let dir = DVec3::new(yaw.sin() * cp, pitch.sin(), yaw.cos() * cp);
+        let right = DVec3::new(yaw.cos(), 0.0, -yaw.sin());
+        let up = dir.cross(right);
+        let (hh, aspect) = (self.half_h, self.aspect());
+        let look = |position: DVec3| DMat4::from_cols(right.extend(0.0), up.extend(0.0), dir.extend(0.0), position.extend(1.0)).inverse();
+        if self.lens.is_some() {
+            let spread = (LENS * std::f64::consts::PI / 360.0).tan();
+            let position = self.focus + dir * (hh / spread);
+            let (near, far) = (4.0, 170.0);
+            let k = spread / zoom;
+            let proj = DMat4::from_cols(
+                DVec4::new(1.0 / (k * aspect), 0.0, 0.0, 0.0),
+                DVec4::new(0.0, 1.0 / k, 0.0, 0.0),
+                DVec4::new(0.0, 0.0, -far / (far - near), -1.0),
+                DVec4::new(0.0, 0.0, -far * near / (far - near), 0.0),
+            );
+            let half = [hh * aspect / zoom, hh / zoom];
+            return Camera { right, up, dir, position, view: look(position), proj, half, near, far, px: self.unit() / zoom, yaw, zoom, floor: 0.0 };
+        }
+        let step = self.unit() / zoom / cp;
+        let sway = if hover { round((time / STUDIO.period * std::f64::consts::TAU).sin() * STUDIO.sway / step) * step } else { 0.0 };
+        let centre = self.focus - DVec3::Y * sway;
+        let position = centre + dir * 40.0;
+        let half = [hh * aspect / zoom, hh / zoom];
+        let (near, far) = (1.0, 90.0);
+        Camera {
+            right, up, dir, position, view: look(position), proj: ortho(half[0], half[1], near, far), half, near, far,
+            px: self.unit() / zoom, yaw, zoom, floor: -H - STUDIO.gap - sway,
+        }
+    }
+    /// Rayon sous un point de l'écran (−1 à 1), et le point du plan de visée.
+    pub fn ray(&self, x: f64, y: f64, time: f64, hover: bool) -> (DVec3, DVec3, DVec3) {
+        let c = self.camera(time, hover);
+        if self.lens.is_some() {
+            let at = self.focus + c.right * (x * c.half[0]) + c.up * (y * c.half[1]);
+            return (c.position, (at - c.position).normalize(), at);
+        }
+        let origin = c.position + c.right * (x * c.half[0]) + c.up * (y * c.half[1]);
+        (origin, -c.dir, origin - c.dir * 40.0)
+    }
+}
+impl Default for View {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+/// Projection sans perspective, profondeur de 0 à 1.
+pub fn ortho(half_w: f64, half_h: f64, near: f64, far: f64) -> DMat4 {
+    DMat4::from_cols(
+        DVec4::new(1.0 / half_w, 0.0, 0.0, 0.0),
+        DVec4::new(0.0, 1.0 / half_h, 0.0, 0.0),
+        DVec4::new(0.0, 0.0, -1.0 / (far - near), 0.0),
+        DVec4::new(0.0, 0.0, -near / (far - near), 1.0),
+    )
+}

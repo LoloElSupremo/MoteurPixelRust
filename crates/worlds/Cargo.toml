@@ -1,0 +1,10 @@
+[package]
+name = "pixel-worlds"
+description = "Les mondes : Cottage Garden, Whale Bay et le modèle de départ"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pixel-engine.workspace = true
+glam.workspace = true

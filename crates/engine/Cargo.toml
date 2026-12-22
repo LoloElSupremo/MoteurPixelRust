@@ -1,0 +1,13 @@
+[package]
+name = "pixel-engine"
+description = "Moteur de petits mondes 3D flottants : rendu pixel art et rendu dessiné"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wgpu.workspace = true
+glam.workspace = true
+bytemuck.workspace = true
+earcut.workspace = true
+log.workspace = true

@@ -1,0 +1,121 @@
+//! Le soleil et les données communes à une image.
+
+use super::{Cut, FrameData, LampData, Shot};
+use crate::color::Color;
+use crate::math::clamp;
+use crate::view::ortho;
+use crate::world::{Light, Look, Stage};
+use glam::{DMat4, DVec3};
+
+/// Un objet à ombre portée : direction, vue et taille de la carte.
+pub struct Sun {
+    pub dir: DVec3,
+    pub right: DVec3,
+    pub up: DVec3,
+    pub map: u32,
+    view: DMat4,
+    proj: DMat4,
+    bias: f64,
+    normal_bias: f64,
+}
+
+/// Le soleil appartient au bloc, pas au regard : les ombres restent en place quand le modèle tourne.
+fn block_sun() -> DVec3 {
+    let (s, c) = std::f64::consts::FRAC_PI_4.sin_cos();
+    (DVec3::new(0.0, 0.9, 0.0) + DVec3::new(c, 0.0, -s) * -0.8 + DVec3::new(s, 0.0, c) * 0.16).normalize()
+}
+fn look(from: DVec3, to: DVec3) -> DMat4 {
+    let z = (from - to).normalize();
+    let x = DVec3::Y.cross(z).normalize();
+    DMat4::from_cols(x.extend(0.0), z.cross(x).extend(0.0), z.extend(0.0), from.extend(1.0)).inverse()
+}
+
+impl Sun {
+    pub fn new(stage: Option<&Stage>) -> Self {
+        let (dir, view, proj, map, bias, normal_bias) = match stage.and_then(|s| s.drawn().map(|st| (s, st))) {
+            Some((stage, st)) => {
+                // il flotte avec le bloc, sinon les marches de la carte d'ombre rampent dessus
+                let dir = st.sun_dir();
+                let root = &stage.scene[stage.root];
+                let place = DMat4::from_rotation_translation(root.rotation, root.position);
+                let to = DVec3::new(1.2, -2.2, -1.2);
+                let from = place.transform_point3(to + dir * 30.0 * st.wide);
+                let half = 13.0 * st.wide;
+                (dir, look(from, place.transform_point3(to)), ortho(half, half, 1.0, 70.0), 3072, -0.0012, 0.035)
+            }
+            None => {
+                let dir = block_sun();
+                let to = DVec3::new(0.0, -0.5, 0.0);
+                (dir, look(to + dir * 25.0, to), ortho(10.0, 10.0, 1.0, 50.0), 2048, -0.0006, 0.03)
+            }
+        };
+        let right = DVec3::Y.cross(dir).normalize();
+        Self { dir, right, up: dir.cross(right).normalize(), map, view, proj, bias, normal_bias }
+    }
+}
+
+fn v4(v: DVec3, w: f64) -> [f32; 4] {
+    [v.x as f32, v.y as f32, v.z as f32, w as f32]
+}
+fn c4(c: &str, k: f64, w: f64) -> [f32; 4] {
+    let [r, g, b] = Color::from(c).times(k).f32();
+    [r, g, b, w as f32]
+}
+
+/// Données de l'image, puis celles de la passe d'ombre.
+pub fn frame(stage: Option<&Stage>, shot: &Shot, sun: &Sun, w: u32, h: u32) -> (FrameData, FrameData) {
+    let c = &shot.camera;
+    let to_map = DMat4::from_translation(DVec3::new(0.5, 0.5, 0.0)) * DMat4::from_scale(DVec3::new(0.5, 0.5, 1.0)) * sun.proj * sun.view;
+    let dark = Light::default();
+    let light = match stage.map(|s| &s.look) {
+        Some(Look::Pixel(l)) => l,
+        _ => &dark,
+    };
+    let drawn = stage.and_then(Stage::drawn);
+    // plus de lumière du regard quand on voit les côtés à l'ombre
+    let fill = light.fill.1 * (0.95 - 0.45 * (c.dir.x * sun.dir.x + c.dir.z * sun.dir.z));
+    let cut = match shot.cut {
+        Cut::No => 0.0,
+        Cut::Block => 1.0,
+        Cut::Shade => 2.0,
+    };
+    let mut lamps = [LampData { at: [0.0, -99.0, 0.0, 1.0], color: [0.0; 4] }; 6];
+    for (i, l) in stage.map_or(&[][..], |s| &s.lamps).iter().take(6).enumerate() {
+        let at = v4(l.at.into(), l.reach);
+        let k = i as f64;
+        let flicker = 1.0 + (shot.time * 7.0 + k * 2.0).sin() * 0.035 + (shot.time * 2.3 + k).sin() * 0.06;
+        lamps[i] = match drawn {
+            Some(_) => LampData { at, color: c4(l.color, 1.0, l.power * shot.lamps) },
+            None => LampData { at, color: c4(l.color, l.power * clamp((shot.age - 2.2) / 0.8, 0.0, 1.0) * shot.lamps * flicker, 0.0) },
+        };
+    }
+    // l'encre s'affine quand on approche
+    let px = drawn.map_or(c.px, |st| st.ink / c.zoom.max(0.8).powf(0.6));
+    let half_x = if drawn.is_some() { c.yaw } else { c.half[0] };
+    let f = FrameData {
+        view: c.view.as_mat4(),
+        proj: c.proj.as_mat4(),
+        camera: DMat4::from_cols(c.right.extend(0.0), c.up.extend(0.0), c.dir.extend(0.0), c.position.extend(1.0)).as_mat4(),
+        shadow: to_map.as_mat4(),
+        // les mouvements commencent à 40 s : au départ, tout est déjà en train de bouger
+        sun: v4(sun.dir, shot.time + 40.0),
+        sun_right: v4(sun.right, px),
+        sun_up: v4(sun.up, shot.age),
+        key: c4(light.key.0, light.key.1, sun.bias),
+        rim_dir: v4(DVec3::new(-sun.dir.x, 0.25, -sun.dir.z).normalize(), sun.normal_bias),
+        rim: c4(light.rim.0, light.rim.1, 0.0),
+        fill_dir: v4((c.dir + c.right * 0.5).normalize(), 0.0),
+        fill: c4(light.fill.0, fill, 0.0),
+        sky: c4(light.sky, light.sky_power, 0.0),
+        earth: c4(light.earth, light.sky_power, 0.0),
+        ray_dim: c4(light.rays[0], 1.0, c.floor),
+        ray_lit: c4(light.rays[1], 1.0, shot.show),
+        pool: v4(light.pool.into(), 0.0),
+        half: [half_x as f32, c.half[1] as f32, w as f32, h as f32],
+        lens: [c.near as f32, c.far as f32, cut, shot.show as f32],
+        lamps,
+    };
+    let from = sun.view.inverse();
+    let s = FrameData { view: sun.view.as_mat4(), proj: sun.proj.as_mat4(), camera: from.as_mat4(), ..f };
+    (f, s)
+}
